@@ -96,6 +96,7 @@ In reading order:
 | [`examples/KeyedMap.v`](examples/KeyedMap.v) | Signatures with time bounds; a client functor that relies on those bounds alone |
 | [`examples/Loops.v`](examples/Loops.v) | Loops over an accessibility proof and over fuel |
 | [`examples/Halving.v`](examples/Halving.v) | Well-founded recursion with `Fix` |
+| [`examples/UnionFind.v`](examples/UnionFind.v) | Union by rank with path compression over a map signature, with fuel loops and bounds in 𝑂(log n) from the rank invariant |
 
 ## Library
 
