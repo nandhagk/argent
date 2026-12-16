@@ -502,7 +502,7 @@ A bound on `T_f` is a theorem about `T_f`. Four checks tie it to the program tha
 - `TimePrim c := (e)` declares the cost of a constant without a body to read, such as one that extraction replaces by native code. It is the only way to write a cost by hand, so review every use.
 - `Print Assumptions` on each bound. The contracts of a signature are `Parameter`s of a module type, not axioms. A `Parameter` outside a module type is an axiom, and `Print Assumptions` shows it.
 
-`TimeFun` itself is an unverified Elpi program, and it is trusted. `TimeCheck` confirms only that a stored time function is what `TimeFun` produces.
+`TimeFun` itself is an unverified Elpi program, and it is trusted. `TimeCheck` confirms only that a stored time function is what `TimeFun` produces, and that its marker names it.
 
 ## Next
 

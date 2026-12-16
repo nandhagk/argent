@@ -13,9 +13,9 @@ Argent follows the time-function method of Nipkow and others [1], ported to Rocq
 Requirements that the method meets:
 
 - Charges can't be misplaced. `T_f` is computed from the body of `f`, so a different charge needs a different program.
-  - `TimeFun` derives again any time function that it finds next to a callee, before using it.
-  - `TimeCheck` derives a stored time function again.
-  - `TimeAudit` checks that every executable constant reachable from a root has one.
+  - `TimeFun` uses a time function that it finds next to a callee only when its marker `T_g__timed : Timed g T_g` names both constants.
+  - `TimeCheck` derives a stored time function again and checks its marker.
+  - `TimeAudit` does that for every executable constant reachable from a root, and checks that each has one.
 - Published theorems are 𝑂 statements. Internal lemmas use named constants.
 - Bounds hold for the extracted program. `T_f` counts call-by-value work up to a constant factor (section 4), so a bound proved tight is tight for the extracted program.
 - Loop bounds come from a potential. They depend neither on fuel nor on an accessibility proof.
@@ -173,10 +173,10 @@ The rule for a `match` applied to proofs covers convoy matches, such as the one 
   2. the *sibling rule*: `<suffix>.T_<id>` for every suffix of the constant's path, longest first, accepting only a hit whose own path matches the constant's path;
   3. the `TimePrim` table.
 - The sibling rule finds the time functions of functor parameters and functor instances. It is needed because database facts recorded inside a functor are dropped when the functor ends.
-- A sibling with a body is checked before use. The translator derives the callee's time function again (which checks the callee's own callees the same way) and requires the result to be convertible with the stored one. Otherwise it reports `E_CHECK`.
+- A sibling with a body is used only with a marker. `TimeFun` defines `T_f__timed : Timed f T_f := I` beside each `T_f`, and the lookup requires a marker beside the sibling whose type names the callee and the sibling, up to module aliases. Otherwise it reports `E_CHECK`. The type of the marker follows a functor application, so each instance has its own correct marker, where a database fact would be lost.
+- The division of work: `TimeFun` reads one type per callee and derives nothing again, so its cost does not grow with the depth of the calls. `TimeAudit` derives every reached time function again and checks every marker, so it is the full check, and a hand-written marker is caught there.
 - A sibling without a body, a `Parameter` of a module type, is used as it is.
 - A callee whose body is another constant, as in a module alias, is checked through that constant.
-- Each check runs once per command and is recorded in the database.
 - `T_f` copies the implicit arguments of `f`, with every companion explicit, and is universe polymorphic exactly when `f` is.
 - A definition that uses a section variable is rejected with `E_SECTION`: its arity changes when the section closes.
 - Every time function is declared `simpl never`, so `cbn` and `simpl` leave it folded. `time_unfold` unfolds it by one step and folds its recursive calls back.

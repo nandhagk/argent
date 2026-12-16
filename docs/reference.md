@@ -77,9 +77,9 @@ TimeFun append.
 - Mutual definitions: one time function for every member that is a constant, as one mutual fixpoint.
 - Constants of another library: run `TimeFun` in a module named like the last component of the constant's path, so that `Nat.add` gets `Nat.T_add`. `Argent.Std` does this for the standard library.
 - Callees: a call of `g` is charged with the time function that an earlier `TimeFun` recorded for `g`. Otherwise it is charged with the constant `T_g` next to `g` (the *sibling rule*). The sibling rule finds the time functions of functor parameters and instances.
-- Checks: when that `T_g` has a body, `TimeFun` first derives the time function of `g` again and fails with `E_CHECK` unless the two are convertible. The check reaches the callees of `g` too, so a hand-written time function is caught at any depth.
+- Markers: next to each `T_f`, `TimeFun` defines `T_f__timed : Timed f T_f := I`, with one marker per member of a mutual block. Its type names both constants, so a functor instance has a marker that names the constants of the instance.
+- Checks: when a callee `g` has a time function `T_g` with a body that this command did not define, `TimeFun` requires that the type of `T_g__timed` names `g` and `T_g`, up to module aliases, and fails with `E_CHECK` otherwise. It reads one type and derives nothing. [`TimeAudit`](#timeaudit) derives each time function again, so `TimeFun` trusts the markers and `TimeAudit` checks them.
 - A `T_g` without a body, such as a `Parameter` of a module type, is used as it is.
-- Each check runs once per command. Its result is kept for later commands, until the end of the enclosing functor if there is one.
 - Aliases: a constant whose body is another constant, as in `Module K := K0.`, is charged with the time function of that constant.
 - `T_f` has the implicit arguments of `f`. Companions are explicit.
 - `T_f` is universe polymorphic exactly when `f` is.
@@ -87,7 +87,7 @@ TimeFun append.
 
 ### `TimeCheck`
 
-`TimeCheck f …` derives the time function of `f` again, and fails unless it is convertible with the stored `T_f`. A time function written or edited by hand fails this check.
+`TimeCheck f …` derives the time function of `f` again, and fails unless it is convertible with the stored `T_f`. It also requires that the marker `T_f__timed` has the type `Timed f T_f`. A time function written or edited by hand fails this check, and so does a marker that names another constant.
 
 ```coq
 TimeCheck append.
@@ -97,7 +97,7 @@ TimeCheck append.
 
 `TimeAudit r …` visits every constant that the roots `r …` call, directly or not.
 
-- Runs `TimeCheck` on each one.
+- Runs `TimeCheck` on each one: it derives the time function again and checks the marker. This is the full check that `TimeFun` leaves to the audit.
 - Fails (`E_AUDIT`) on a computational constant with neither a time function nor a `TimePrim` cost.
 - Run it on the functions that are extracted.
 
@@ -483,7 +483,7 @@ Computing with `Fix`:
 | `E_SECTION` | The definition uses a section variable. | Run `TimeFun` after the section closes, or make the variable a functor parameter. |
 | `E_TERM` | The term has a form that the translation doesn't support, such as a `let` in a function argument: `map (let g := S in g) l`. | Move the `let` out of the call: `let g := S in map g l` is accepted. A definition with `cofix` fails before translation, with no code. |
 | `E_ILLTYPED` | The derived time function doesn't typecheck, for example when a function argument returns a function where a polymorphic callee expects data. | Don't instantiate the data type of a polymorphic callee with a function type, as `map Nat.add l` does. |
-| `E_CHECK` | The time function next to a callee is not the one derived from the callee's body. | Delete the hand-written `T_g`, and run `TimeFun g`. |
+| `E_CHECK` | The time function next to a callee has no marker that names it, or `TimeCheck` or `TimeAudit` found it different from the one derived from the body. | Delete the hand-written `T_g`, and run `TimeFun g`. |
 | `E_NOT_CODE` | The command targets a type or a proof. | Run it on a function. |
 | `E_PLACE` | The command runs in the wrong module for a constant of another library. | Run it in a module named like the last component of the constant's path. |
 | `E_TIMED` | The command repeats an earlier derivation. | Remove the second `TimeFun`. |
