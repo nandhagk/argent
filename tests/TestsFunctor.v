@@ -5,8 +5,9 @@
       found by the sibling rule.
     - A functor instance carries the derived time functions of its body.
     - A bound proved inside the functor uses only the contracts of the signature.
-    - A time function found next to a callee with a body is derived again before it is used,
-      also through [Include] and in an instance.
+    - A time function found next to a callee with a body is used only when its marker names the
+      callee and it, also through [Include], in an instance and through module aliases.
+    - [TimeAudit] derives the time functions again and rejects a forged marker.
 
     For example, after [Module I := JoinAll BoolLattice], [I.T_join_all] calls
     [BoolLattice.T_join].
@@ -75,9 +76,9 @@ Example use_instance_cost : T_use_instance [true] = (1 + I.T_join_all false [tru
 
 (** * Checked sibling time functions
 
-    [TimeFun] derives again the time function that it finds beside a callee by the sibling rule
-    when that time function has a body.  A parameter of a signature, such as [K.T_encode], has
-    none and is used as it is.  The definitions below come into a timed functor by [Include]
+    [TimeFun] uses the time function that it finds beside a callee by the sibling rule when the
+    marker beside it names the callee and it, and does not derive it again.  A parameter of a
+    signature, such as [K.T_encode], has no body and is used as it is.  The definitions below come into a timed functor by [Include]
     from a functor that holds only code, and the instance [FP] is used from outside. *)
 
 Module Type KEY_OPS.
@@ -141,6 +142,146 @@ TimeAudit use_quad.
 Definition use_instance_cheat (p : positive) : positive := FP.cheat p.
 
 TimeFunFails "E_CHECK" use_instance_cheat.
+
+(** * Markers
+
+    [TimeFun] defines a marker [T_f__timed : Timed f T_f] beside each [T_f], and a call of [f]
+    is charged with a sibling [T_f] that has a body only when the marker names both constants.
+    The type of the marker follows a functor application, so each instance has its own. *)
+
+Example marker_of_a_function : Timed PosKey.encode PosKey.T_encode := PosKey.T_encode__timed.
+
+(** The instance [FP] of [FooT] has the markers of the instance, also for [twice], which came
+    into [FooT] through [Include]. *)
+Example marker_of_an_instance : Timed FP.quad FP.T_quad := FP.T_quad__timed.
+
+Example marker_through_include : Timed FP.twice FP.T_twice := FP.T_twice__timed.
+
+(** A mutual block has one marker per member. *)
+Fixpoint even_len (l : list nat) : bool :=
+  match l with
+  | [] => true
+  | _ :: r => odd_len r
+  end
+with odd_len (l : list nat) : bool :=
+  match l with
+  | [] => false
+  | _ :: r => even_len r
+  end.
+
+TimeFun even_len.
+
+Example marker_of_even : Timed even_len T_even_len := T_even_len__timed.
+
+Example marker_of_odd : Timed odd_len T_odd_len := T_odd_len__timed.
+
+(** A functor whose body is timed, applied through [Include] in a second functor. *)
+Module Type SIZE.
+  Parameter t : Type.
+  Parameter size : t -> nat.
+  Parameter T_size : t -> N.
+End SIZE.
+
+Module Sized (S : SIZE).
+  Definition double (x : S.t) : nat := S.size x + S.size x.
+  TimeFun double.
+End Sized.
+
+Module Wrapped (S : SIZE).
+  Include Sized S.
+  Definition double_succ (x : S.t) : nat := S (double x).
+  TimeFun double_succ.
+End Wrapped.
+
+Module NatSize <: SIZE.
+  Definition t : Type := nat.
+  Definition size (n : t) : nat := n.
+  TimeFun size.
+End NatSize.
+
+Module W := Wrapped NatSize.
+
+Example marker_of_included_instance : Timed W.double W.T_double := W.T_double__timed.
+
+Definition use_wrapped (n : nat) : nat := W.double_succ n.
+
+TimeFun use_wrapped.
+
+TimeAudit use_wrapped.
+
+(** A module alias of an instance, and an instance of a functor applied to an alias of its
+    argument, are reached through [alias-of]. *)
+Module FQ := FP.
+
+Definition use_alias (p : positive) : positive := FQ.quad p.
+
+TimeFun use_alias.
+
+TimeAudit use_alias.
+
+Module KA := PosKey.
+
+Module FA := FooT KA.
+
+Definition use_alias_instance (p : positive) : positive := FA.quad p.
+
+TimeFun use_alias_instance.
+
+TimeAudit use_alias_instance.
+
+(** * Forged markers
+
+    A marker that is written by hand is accepted by [TimeFun] when its type names the callee
+    and the time function beside it.  [TimeAudit] derives the time function again, so it
+    rejects a wrong time function behind such a marker, and it rejects a marker that names
+    another constant. *)
+
+Module Forged.
+  Definition g (n : nat) : nat := n * n.
+
+  Definition T_g (n : nat) : N := 0%N.
+
+  Definition T_g__timed : Timed g T_g := I.
+
+  Definition h (n : nat) : nat := g n + 1.
+
+  TimeFun h.
+
+  Fail TimeAudit h.
+
+  Fail TimeCheck g.
+
+  (** A marker that names another time function is rejected at once by [TimeFun] and by
+      [TimeCheck], even when the time function beside the callee is the derived one. *)
+  Definition k (n : nat) : nat := S n.
+
+  Definition T_k (n : nat) : N := 1%N.
+
+  Definition T_wrong (n : nat) : N := 0%N.
+
+  Definition T_k__timed : Timed k T_wrong := I.
+
+  Definition use_k (n : nat) : nat := k n.
+
+  Fail TimeFun use_k.
+
+  TimeFunFails "E_CHECK" use_k.
+
+  Fail TimeCheck k.
+End Forged.
+
+(** A time function without any marker is rejected the same way. *)
+Module NoMarker.
+  Definition m (n : nat) : nat := S n.
+
+  Definition T_m (n : nat) : N := 1%N.
+
+  Definition use_m (n : nat) : nat := m n.
+
+  TimeFunFails "E_CHECK" use_m.
+
+  Fail TimeCheck m.
+End NoMarker.
 
 (** * Contracts with abstract constants
 

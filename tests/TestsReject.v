@@ -192,9 +192,8 @@ Fail TimeFun poly_id.
 
 (** * Hand-written sibling time functions *)
 
-(** [TimeFun] derives again the time function that it finds beside a callee, and rejects the
-    hand-written [T_cheat] below because it differs from the derived one.  [TimeCheck] rejects
-    it too. *)
+(** [TimeFun] uses the time function that it finds beside a callee only with a marker, and rejects
+    the hand-written [T_cheat] below because it has none.  [TimeCheck] rejects it too. *)
 Definition T_cheat (n : nat) : N := 0%N.
 
 Definition cheat (n : nat) : nat := n * n * n.
@@ -207,8 +206,8 @@ TimeFunFails "E_CHECK" use_cheat.
 
 Fail TimeCheck cheat.
 
-(** The check is transitive: [T_mid] is what [TimeFun mid] would derive from the body of [mid],
-    but it calls the hand-written [T_cheat], which the check of [T_mid] derives again. *)
+(** [T_mid] is what [TimeFun mid] would derive from the body of [mid], but it has no marker
+    either. *)
 Definition mid (n : nat) : nat := cheat n.
 
 Definition T_mid (n : nat) : N := (1 + T_cheat n)%N.

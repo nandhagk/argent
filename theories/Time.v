@@ -34,24 +34,34 @@ From elpi Require Import elpi.
 
 (** * Databases
 
-    The commands share one Elpi database, with five kinds of facts.
+    The commands share one Elpi database, with four kinds of facts.
     - [timed f T_f]: [TimeFun] defined [T_f], the time function of [f].
     - [prim c e]: [TimePrim] declared that a call of [c] costs [e].
     - [unfold-const c]: [TimeUnfold] asked the translation to inline [c].
     - [bound T_g L]: [TimeBound] registered the lemma [L], a bound on [T_g], for [time_pose].
-    - [verified f]: the constant [T_f] beside [f] was checked against the body of [f].
 
     Facts recorded inside a functor are dropped when the functor ends.  So when there is no
     [timed] fact for [f], the lookup falls back to the constant named [T_f] in the module of
     [f], which the code calls the sibling rule.  That is how a call [M.f] of a functor parameter
-    [M] is charged with [M.T_f]. *)
+    [M] is charged with [M.T_f].
+
+    A fact cannot say that a sibling is trustworthy, so [TimeFun] also defines a marker constant
+    [T_f__timed : Timed f T_f] beside each [T_f].  The type of the marker names both constants,
+    so a functor application gives each instance a marker that names the constants of the
+    instance.  A call of [f] is charged with the sibling [T_f] only when the type of the marker
+    names [f] and [T_f].  The lookup reads that type and derives nothing, and [TimeAudit]
+    derives each reached time function again.  A marker only records that [TimeFun] defined the
+    constant, and [TimeAudit] checks it. *)
+
+(** A marker [Timed f t] says that [t] is the time function of [f].  Its only proof is [I]. *)
+#[universes(polymorphic)]
+Definition Timed {A B : Type} (f : A) (t : B) : Prop := True.
 
 Elpi Db argent.time.db lp:{{
 pred timed i:gref, o:gref.
 pred prim o:gref, o:term.
 pred unfold-const i:gref.
 pred bound i:gref, o:gref.
-pred verified i:gref.
 }}.
 
 (** * The translator
@@ -88,27 +98,18 @@ pred tfun i:term, o:term.
 % the command.
 pred expect-error o:safe.
 % While TimeAudit runs, each callee charged with its time function or its TimePrim cost is
-% recorded in the safe, outside checks of callees, so that the audit visits it next.
+% recorded in the safe, so that the audit visits it next.
 pred callee-safe o:safe.
-% [deriving GR]: the time function of GR is being derived.  Checking a callee derives its time
-% function too, and the innermost derivation comes first.  Error messages name it.
+% [deriving GR]: the time function of GR is being derived.  Error messages name it.
 pred deriving o:gref.
-% Holds while the time function of a callee is derived again to check it.
-pred verifying.
-% While a callee is checked, an error records its code and message in the safe and fails, so
-% that the check can give it as the reason.
-pred capture-error o:safe.
-% The callees whose time function this command has already checked.
-pred verify-memo o:safe.
 
 % ---------------------------------------------------------------------------------------------
 % Errors
 %
-% [err Code Msg] stops the command with the message "Argent [Code]: Msg".  Under expect-error
-% or capture-error, it records the error and fails instead.
+% [err Code Msg] stops the command with the message "Argent [Code]: Msg".  Under expect-error,
+% it records the error and fails instead.
 
 pred err i:string, i:string.
-err Code Msg :- capture-error S, !, stash_in_safe S (pr Code Msg), fail.
 err Code _ :- expect-error S, !, stash_in_safe S Code, fail.
 err Code Msg :- coq.error {calc ("Argent [" ^ Code ^ "]: " ^ Msg)}.
 
@@ -259,23 +260,43 @@ lookup GR TGR :- GR = const _, sibling GR "T_" "" TGR, !.
 
 % [record GR]: during an audit, remember that the translation charged the callee GR.
 pred record i:gref.
-record GR :- callee-safe S, not verifying, !, stash_in_safe S GR.
+record GR :- callee-safe S, !, stash_in_safe S GR.
 record _.
 
 % [check-callee GR TGR]: TGR, the time function that lookup found for the callee GR, may be
-% used.  A time function recorded by TimeFun is used as it is, and so is one without a body,
-% such as a Parameter of a module type.  An alias, such as a constant of Module K := K0, is
-% checked through the constant it names.  Any other sibling must be what the translator derives
-% from the body of GR: the check derives it again, which checks the callees of GR in turn.  A
-% check runs once per command, and its result is also stored for later commands.
+% used.  A time function recorded by TimeFun in this command is used as it is, and so is one
+% without a body, such as a Parameter of a module type.  A sibling that has a body must carry
+% the marker that TimeFun defined beside it, whose type names GR and TGR.  An alias, such as a
+% constant of Module K := K0, is checked through the constant it names.  Anything else fails
+% with E_CHECK.  The check reads one type and derives nothing.  TimeAudit derives the time
+% function again, which checks that its body is right.
 pred check-callee i:gref, i:gref.
 check-callee GR TGR :- timed GR TGR, !.
 check-callee _ (const TC) :- coq.env.const-body TC none, !.
+check-callee GR TGR :- marked GR TGR, !.
 check-callee (const C) (const TC) :- alias-of C G, alias-of TC TG, lookup G TG, !,
   check-callee G TG.
-check-callee GR _ :- verified GR, !.
-check-callee GR _ :- verify-memo S, open_safe S Done, std.mem! Done GR, !.
-check-callee GR TGR :- new_safe E, verify-callee E GR TGR, remember-verified GR.
+check-callee GR TGR :-
+  err "E_CHECK" {calc ({caller-name} ^ " calls " ^ {gstr GR} ^ ", whose time function " ^
+    {gstr TGR} ^ " has no marker that names both; define it with TimeFun")}.
+
+% [marked GR TGR]: the marker beside TGR, named <TGR>__timed, has a type that names GR and TGR,
+% up to aliases.  TimeFun defines it, as (Timed f T_f).  A functor application gives an instance
+% a marker whose type names the constants of the instance.
+pred marked i:gref, i:gref.
+marked GR TGR :- sibling TGR "" "__timed" M, coq.env.typeof M Ty, timed-type Ty F TF, !,
+  same-or-alias F GR, same-or-alias TF TGR.
+
+% [timed-type Ty F TF]: Ty is (Timed F TF) for two global constants F and TF.
+pred timed-type i:term, o:gref, o:gref.
+timed-type (app [Timed, _, _, F, TF]) G TG :- head-gref Timed {{:gref Timed}},
+  head-gref F G, head-gref TF TG.
+
+% [same-or-alias A B]: A and B are one constant, or one is an alias of the other.
+pred same-or-alias i:gref, i:gref.
+same-or-alias G G :- !.
+same-or-alias G (const C) :- alias-of C G1, same-or-alias G G1, !.
+same-or-alias (const C) G :- alias-of C G1, same-or-alias G1 G.
 
 % [alias-of C G]: the body of C is the constant G.  The constants of a module alias such as
 % Module K := K0 read this way, and so do Definition f := g and Definition T_f := T_g.
@@ -283,43 +304,10 @@ check-callee GR TGR :- new_safe E, verify-callee E GR TGR, remember-verified GR.
 pred alias-of i:constant, o:gref.
 alias-of C G :- coq.env.const-body C (some Bo), (Bo = global G ; Bo = pglobal G _), !.
 
-% [verify-callee E GR TGR]: derive the time function of GR again, with errors captured in E,
-% and require it to be convertible with the body of TGR.  Fail with E_CHECK when it differs or
-% when it cannot be derived.
-pred verify-callee i:safe, i:gref, i:gref.
-verify-callee E GR (const TC) :- coq.env.const-body TC (some Old),
-  (capture-error E => verifying => derive-owner GR (const TC) New), !,
-  (coq.unify-eq Old New ok, ! ;
-   err "E_CHECK" {calc ({caller-name} ^ " calls " ^ {gstr GR} ^ ", whose time function " ^
-     {gstr (const TC)} ^ " differs from the one derived from its body")}).
-verify-callee E GR TGR :- open_safe E Errs, first-error Errs Why,
-  err "E_CHECK" {calc ({caller-name} ^ " calls " ^ {gstr GR} ^ ", whose time function " ^
-    {gstr TGR} ^ " cannot be checked: " ^ Why)}.
-
-% [derive-owner GR TGR New]: New is the time function derived for the constant beside TGR.
-pred derive-owner i:gref, i:gref, o:term.
-derive-owner GR TGR New :- owner GR TGR G0, derive G0 Rs, std.mem Rs (res G0 New), !.
-
 % The name of the definition being derived, for messages.
 pred caller-name o:string.
 caller-name S :- deriving GR, !, gstr GR S.
 caller-name "the definition".
-
-% The first captured error, as text.
-pred first-error i:list (pair string string), o:string.
-first-error [pr Code Msg|_] S :- !, S is "[" ^ Code ^ "] " ^ Msg.
-first-error [] "its body cannot be translated".
-
-% Remember that GR passed its check, in the memo of this command and in the database.
-pred remember-verified i:gref.
-remember-verified GR :- verify-memo S, !, stash_in_safe S GR, store-verified GR.
-remember-verified GR :- store-verified GR.
-
-% A dry run of TimeFunFails declares nothing.
-pred store-verified i:gref.
-store-verified _ :- expect-error _, !.
-store-verified GR :-
-  @global! => coq.elpi.accumulate execution-site "argent.time.db" (clause _ _ (verified GR)).
 
 % [unfold-head H Bo]: H is a constant marked by TimeUnfold, and Bo is its body.
 pred unfold-head i:term, o:term.
@@ -932,16 +920,29 @@ check-typed GR TBo _ :- coq.typecheck TBo _ (error Msg), !,
   err "E_ILLTYPED" {calc ("the time function of " ^ {gstr GR} ^ " is ill-typed: " ^ Msg ^
     "; a function was probably passed where a polymorphic callee expects data")}.
 
-% [declare R P]: add the constant T_<id>, give it the implicit arguments of its constant, make
-% it simpl never, and record it in the database.
+% [declare R P]: add the constant T_<id> and its marker, give T_<id> the implicit arguments of its
+% constant, make it simpl never, and record it in the database.
 pred declare i:result, o:pair gref gref.
 declare (res GR TBo) (pr GR (const TC)) :-
   check-typed GR TBo Ty, coq.gref->id GR Id, TId is "T_" ^ Id,
   add-time-const GR TId TBo Ty TC,
+  add-marker GR TId (const TC),
   copy-implicits GR (const TC),
   (@global! => coq.arguments.set-simplification (const TC) never),
   @global! => coq.elpi.accumulate execution-site "argent.time.db"
     (clause _ _ (timed GR (const TC))).
+
+% [add-marker GR TId TGR]: add T_<id>__timed : Timed f T_f := I, for the time function TGR of
+% GR.  It is universe polymorphic when GR is.
+pred add-marker i:gref, i:id, i:gref.
+add-marker GR TId TGR :- MId is TId ^ "__timed",
+  coq.env.global GR F, coq.env.global TGR TF, Ty = {{ Timed lp:F lp:TF }}, Bo = {{ I }},
+  coq.typecheck Ty _ ok, coq.typecheck Bo Ty ok, add-marker-const GR MId Bo Ty.
+
+pred add-marker-const i:gref, i:id, i:term, i:term.
+add-marker-const GR MId Bo Ty :- coq.env.univpoly? GR _, !,
+  @univpoly! => coq.env.add-const MId Bo Ty @transparent! _.
+add-marker-const _ MId Bo Ty :- coq.env.add-const MId Bo Ty @transparent! _.
 
 % T_f is universe polymorphic when f is.
 pred add-time-const i:gref, i:id, i:term, i:term, o:constant.
@@ -990,14 +991,24 @@ owner GR TGR G0 :- coq.gref->path TGR P, coq.gref->id GR Id, std.append P [Id] L
   coq.gref->path G0 P, !.
 owner GR _ GR.
 
+% [check-marker GR TGR]: the marker beside TGR names GR and TGR.  An alias of a time function,
+% such as Definition T_g := T_f, has no marker of its own, and its audit reaches T_f.
+pred check-marker i:gref, i:gref.
+check-marker GR TGR :- marked GR TGR, !.
+check-marker (const C) (const TC) :- alias-of C _, alias-of TC _, !.
+check-marker GR TGR :-
+  err "E_CHECK" {calc ("TimeCheck: the time function " ^ {gstr TGR} ^ " of " ^ {gstr GR} ^
+    " has no marker that names both")}.
+
 % [timecheck GR]: derive the time function of GR again and require it to be convertible with
-% the stored one, or fail with E_CHECK.
+% the stored one, and require its marker to name GR and it, or fail with E_CHECK.
 pred timecheck i:gref.
 timecheck GR :- lookup GR (const TC), coq.env.const-body TC (some Old), !,
   owner GR (const TC) G0, derive G0 Rs, std.mem Rs (res G0 New), !,
   (coq.unify-eq Old New ok, ! ;
    err "E_CHECK" {calc ("TimeCheck: the stored time function of " ^ {gstr GR} ^
-     " differs from the derived one")}).
+     " differs from the derived one")}),
+  check-marker GR (const TC).
 timecheck GR :- lookup GR _, !,
   err "E_CHECK" {calc ("TimeCheck: the time function of " ^ {gstr GR} ^ " has no body")}.
 timecheck GR :- err "E_CHECK" {calc ("TimeCheck: " ^ {gstr GR} ^ " has no time function")}.
@@ -1024,13 +1035,16 @@ head-gref-app H G :- head-gref H G.
 
 (** [TimeFun f g ...] derives and declares [T_f], [T_g], ..., one name after the other, so a
     later name may call an earlier one.  For a function of a mutual block, it derives a time
-    function for every member of the block that is a constant. *)
+    function for every member of the block that is a constant.  Beside each [T_f] it defines the
+    marker [T_f__timed : Timed f T_f].  A callee whose time function is not from this command
+    must carry such a marker, or [TimeFun] fails with [E_CHECK].  [TimeFun] reads the marker
+    and does not derive the callee again.  [TimeAudit] does. *)
 
 Elpi Command TimeFun.
 Elpi Accumulate Db argent.time.db.
 Elpi Accumulate File argent.time.lib.
 Elpi Accumulate lp:{{
-main Args :- new_safe M, verify-memo M => time-args Args.
+main Args :- time-args Args.
 
 pred time-args i:list argument.
 time-args [] :- !.
@@ -1045,14 +1059,15 @@ with-timed [pr G T|Ns] As :- timed G T => with-timed Ns As.
 Elpi Export TimeFun.
 
 (** [TimeCheck f ...] derives the time function of each [f] again and fails unless the result
-    is convertible with the stored [T_f].  So it catches a time function that was written or
-    edited by hand. *)
+    is convertible with the stored [T_f] and the marker [T_f__timed] has the type [Timed f T_f].
+    So it catches a time function that was written or edited by hand, and a marker that names
+    another constant. *)
 
 Elpi Command TimeCheck.
 Elpi Accumulate Db argent.time.db.
 Elpi Accumulate File argent.time.lib.
 Elpi Accumulate lp:{{
-main Args :- new_safe M, verify-memo M => std.forall Args check-arg.
+main Args :- std.forall Args check-arg.
 
 pred check-arg i:argument.
 check-arg (str S) :- !, coq.locate S GR, timecheck GR.
@@ -1062,14 +1077,16 @@ check-arg A :- coq.error "TimeCheck: expected constant names, got" A.
 Elpi Export TimeCheck.
 
 (** [TimeAudit r ...] follows the calls from the roots [r], transitively.  It runs [TimeCheck]
-    on every time function that it meets, and fails on a called constant that has neither a
-    time function nor a [TimePrim] cost.  Run it on the roots of every extraction. *)
+    on every time function that it meets, which derives it again and checks its marker, and
+    fails on a called constant that has neither a time function nor a [TimePrim] cost.  It is
+    the full check, because [TimeFun] trusts the markers.  Run it on the roots of every
+    extraction. *)
 
 Elpi Command TimeAudit.
 Elpi Accumulate Db argent.time.db.
 Elpi Accumulate File argent.time.lib.
 Elpi Accumulate lp:{{
-main Args :- std.map Args root-gref Roots, new_safe M, (verify-memo M => audit Roots [] N),
+main Args :- std.map Args root-gref Roots, audit Roots [] N,
   coq.say "TimeAudit: checked" N "time functions".
 
 pred root-gref i:argument, o:gref.
