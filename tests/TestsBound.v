@@ -13,7 +13,7 @@
     Builds on: Time Tactics Std *)
 
 From Stdlib Require Import List Lia NArith Arith.
-From Argent Require Import Time Tactics Std.
+From Argent Require Import Time Tactics Std Loop.
 Import List.ListNotations.
 
 Local Open Scope N_scope.
@@ -208,3 +208,54 @@ Example rejected_shape (n : nat) : (n <= 3)%nat.
 Proof.
   Fail time_bound.
 Abort.
+
+(** * A time function that was unfolded by hand *)
+
+Definition len_if (b : bool) (l : list nat) : nat := if b then length l else 0.
+
+TimeFun len_if.
+
+(** After [time_unfold] and [destruct], the left side is no longer headed by [T_len_if].  The
+    case [false] has no time function left, and in the case [true] the callee [T_length] must
+    stay folded, so that its bound applies. *)
+Example unfolded_by_hand (b : bool) (l : list nat) : T_len_if b l <= N.of_nat (length l) + 3.
+Proof.
+  time_unfold @T_len_if. destruct b; time_bound.
+Qed.
+
+(** * Patterns *)
+
+(** A [match] on a lookup.  Unfold the time function, split on the lookup, and call
+    [time_bound] in each case. *)
+Definition nth_or_zero (k : nat) (l : list nat) : nat :=
+  match nth_error l k with
+  | Some x => x
+  | None => 0
+  end.
+
+TimeFun nth_or_zero.
+
+Example match_on_lookup (k : nat) (l : list nat) : T_nth_or_zero k l <= N.of_nat k + 3.
+Proof.
+  time_unfold @T_nth_or_zero. destruct (nth_error l k); time_bound.
+Qed.
+
+(** A fuel loop.  [T_loop_fuel_inv_le] needs the invariant and the cost of a step, which
+    [time_bound] cannot guess, so pose the bound and close with [time_bound].  The step cost is
+    written as [time_bound] leaves it in the goal.  Here a step costs 1, so it is [fun _ => 1]. *)
+Definition down_step (n : nat) : nat + nat :=
+  match n with
+  | 0%nat => inr 0%nat
+  | S m => inl m
+  end.
+
+Definition down (n : nat) : nat + nat := loop_fuel down_step (S n) n.
+
+TimeFun down_step down.
+
+Example fuel_loop (n : nat) : T_down n <= 2 * N.of_nat n + 6.
+Proof.
+  pose proof (T_loop_fuel_inv_le down_step (fun _ => 1) (fun _ => True) 1
+    (fun _ _ _ _ => I) (fun s _ => N.le_refl 1) (S n) n I) as Hloop.
+  time_bound.
+Qed.

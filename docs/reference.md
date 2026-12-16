@@ -238,7 +238,22 @@ induction l as [| x l IH]; time_bound.
 - On failure it leaves the goal as it was and reports the bounds it added, for example `bounds added: Nat.T_add_le`.
 - `time_bound nia` tries `nia` last.
 - `time_bound [k1; k2]` unfolds the constants `k1` and `k2` in the goal and the hypotheses, after adding the bounds. `time_bound nia [k1; k2]` does both.
+- It unfolds `T_f` only when the left side is headed by `T_f`. After `time_unfold` and `destruct`, the left side is a sum or a constant, so the goal is left unfolded and the bounds of the callees apply to it.
 - `time_pose` skips `T_map_le`, `T_filter_le` and `T_fold_left_le`, because their constant `k` comes before the list. `time_bound` adds them.
+
+A `match` on a lookup. Unfold by hand, split on the lookup, and call `time_bound` in each case. The bound `T_nth_error_le` of the lookup applies in both cases.
+
+```coq
+time_unfold @T_nth_or_zero. destruct (nth_error l k); time_bound.
+```
+
+A fuel loop. `T_loop_fuel_inv_le` takes an invariant and a cost per step that `time_bound` cannot guess. Pose the bound, write the cost per step as `time_bound` leaves it in the goal (here `fun _ => 1`, because `time_simpl` replaces a constant cost), and close with `time_bound`.
+
+```coq
+pose proof (T_loop_fuel_inv_le down_step (fun _ => 1) (fun _ => True) 1
+  (fun _ _ _ _ => I) (fun s _ => N.le_refl 1) (S n) n I) as Hloop.
+time_bound.
+```
 
 Tested in `tests/TestsBound.v`.
 
@@ -447,6 +462,7 @@ In `Argent.Loop`.
 - `T_loop_le` and `T_loop_fuel_le`: if each step that continues keeps `Inv` and satisfies `T_step s + Phi s1 < Phi s`, and each step that stops costs at most `Tstop`, then the loop from `s` costs at most `Phi s + Tstop + 1`.
 - The potential must drop by more than the step costs, because each iteration also costs one call.
 - The bounds hold for every proof and every amount of fuel.
+- `loop_fuel_inv step Inv Out`: if each continuing step keeps `Inv`, each stop with `Inv` satisfies `Out`, and each state with `Inv` where the fuel runs out satisfies `Out`, then `Out (loop_fuel step fuel s)` from every `s` with `Inv s`.
 - `T_loop_fuel_inv_le step T_step Inv c`: if each continuing step keeps `Inv` and each step from a state with `Inv` costs at most `c`, then `T_loop_fuel step T_step fuel s <= (c + 1) * N.of_nat fuel + 1` from every `s` with `Inv s`.
 - `T_loop_fuel_amort_le step T_step Inv Phi allow stop`: if each continuing step keeps `Inv` and satisfies `T_step s + Phi s1 <= Phi s + allow`, and each step that stops costs at most `stop`, then `T_loop_fuel step T_step fuel s <= Phi s + (allow + 1) * N.of_nat fuel + stop + 1`. The potential may stay the same, because the bound counts the fuel.
 
