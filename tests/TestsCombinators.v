@@ -4,7 +4,7 @@
     - [sum_N] and its algebra;
     - the bounds [T_fold_left_sum_le], [T_fold_left_inv_le] and their versions for
       [fold_right], [map] and [filter];
-    - [T_loop_fuel_inv_le] and [T_loop_fuel_amort_le];
+    - [T_loop_fuel_inv_le], [T_loop_fuel_amort_le] and [loop_fuel_inv];
     - the standard-library functions that Std registers.
 
     For example, [fold_left_sum] bounds a fold whose step costs [x + 1] on the element [x] by
@@ -159,6 +159,25 @@ Proof.
   - intros s s1 Hs Hstep. destruct s as [| m]; cbn in Hstep; [discriminate |].
     injection Hstep as <-. lia.
   - intros s Hs. lia.
+  - exact Hn.
+Qed.
+
+(** The countdown from a state at most 7 ends in a state at most 7, or in the result 0. *)
+Example loop_fuel_inv_result (fuel n : nat) :
+  (n <= 7)%nat ->
+  match loop_fuel count_step fuel n with
+  | inl s => (s <= 7)%nat
+  | inr r => r = 0%nat
+  end.
+Proof.
+  intros Hn.
+  apply (Loop.loop_fuel_inv count_step (fun s => (s <= 7)%nat)
+    (fun o => match o with inl s => (s <= 7)%nat | inr r => r = 0%nat end)).
+  - intros s s1 Hs Hstep. destruct s as [| m]; cbn in Hstep; [discriminate |].
+    injection Hstep as <-. lia.
+  - intros s r Hs Hstep. destruct s as [| m]; cbn in Hstep; [| discriminate].
+    injection Hstep as <-. reflexivity.
+  - intros s Hs. exact Hs.
   - exact Hn.
 Qed.
 

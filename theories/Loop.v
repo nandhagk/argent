@@ -12,6 +12,8 @@
     - The fuel loop has two more bounds that count the fuel: [T_loop_fuel_inv_le] charges at most
       [c] for each step under an invariant, and [T_loop_fuel_amort_le] lets the potential rise by
       an allowance for each step.
+    - [loop_fuel_inv] proves a property of the result of a fuel loop from an invariant that
+      every continuing step keeps.
 
     For example, a countdown whose step goes from [n + 1] to [n] and costs 1 meets the premises
     of [T_loop_le] with the potential [fun n => 2 * n] and a last step of cost 1.  So the loop
@@ -124,4 +126,19 @@ Proof.
   rewrite Nat2N.inj_succ. destruct (step s) as [s1 | r] eqn:Hstep.
   - destruct (Hgo s s1 Hinv Hstep) as [Hinv1 Hpay]. pose proof (IH s1 Hinv1). nia.
   - pose proof (Hstop s r Hinv Hstep). nia.
+Qed.
+
+(** An invariant that every continuing step keeps holds of the result of a fuel loop. *)
+Lemma loop_fuel_inv {St R : Type} (step : St -> St + R) (Inv : St -> Prop)
+    (Out : St + R -> Prop) :
+  (forall s s1, Inv s -> step s = inl s1 -> Inv s1) ->
+  (forall s r, Inv s -> step s = inr r -> Out (inr r)) ->
+  (forall s, Inv s -> Out (inl s)) ->
+  forall fuel s, Inv s -> Out (loop_fuel step fuel s).
+Proof.
+  intros Hgo Hstop Hlast fuel. induction fuel as [| fuel IH]; intros s Hinv; cbn [loop_fuel].
+  - exact (Hlast s Hinv).
+  - destruct (step s) as [s1 | r] eqn:Hstep.
+    + exact (IH s1 (Hgo s s1 Hinv Hstep)).
+    + exact (Hstop s r Hinv Hstep).
 Qed.

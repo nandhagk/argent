@@ -87,21 +87,6 @@ Arguments elems {K Map}.
 
 TimeFun parent rank top elems.
 
-(** A property of the result of a fuel loop follows from an invariant that every step keeps. *)
-Lemma loop_fuel_inv {St R : Type} (step : St -> St + R) (Inv : St -> Prop)
-    (Out : St + R -> Prop) :
-  (forall s s1, Inv s -> step s = inl s1 -> Inv s1) ->
-  (forall s r, Inv s -> step s = inr r -> Out (inr r)) ->
-  (forall s, Inv s -> Out (inl s)) ->
-  forall fuel s, Inv s -> Out (loop_fuel step fuel s).
-Proof.
-  intros Hgo Hstop Hlast fuel. induction fuel as [| fuel IH]; intros s Hinv; cbn [loop_fuel].
-  - exact (Hlast s Hinv).
-  - destruct (step s) as [s1 | r] eqn:Hstep.
-    + exact (IH s1 (Hgo s s1 Hinv Hstep)).
-    + exact (Hstop s r Hinv Hstep).
-Qed.
-
 Module UnionFindCode (M : MAP_OPS).
   (** The structure over the keys and the maps of [M]. *)
   Definition t : Type := uf M.key M.t.
