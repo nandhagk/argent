@@ -264,6 +264,22 @@ Proof.
 Qed.
 ```
 
+`time_bound` does the unfolding, the call of `T_map_le` and the arithmetic in one step. It reads the constant `k` of `T_map_le` from the hypothesis about one call. The proof of `T_add_to_all_le` above becomes:
+
+```coq
+Theorem T_add_to_all_le (n : nat) (l : list nat) :
+  T_add_to_all n l <= (N.of_nat n + 3) * N.of_nat (length l) + 2.
+Proof.
+  assert (Hcall : forall m, 1 + Nat.T_add n m <= N.of_nat n + 2).
+  { intros m. pose proof (Nat.T_add_le n m). lia. }
+  time_bound.
+Qed.
+```
+
+- `time_bound` fails when `lia` can't close the goal, leaves the goal as it was, and lists the bounds it added.
+- `time_bound nia` runs `nia` as a last resort, and `time_bound [k]` unfolds the constant `k` in the goal and the hypotheses.
+- When the cost of each element differs, the lemmas `List.T_fold_left_sum_le`, `ListDef.T_map_sum_le` and their relatives bound a loop by `N.of_nat (length l) + sum_N budget l + 1` for a `budget` per element. The reference lists them.
+
 - Functions can be passed as arguments.
 - Functions can't be stored in data: a closure taken out of a list or a record has no companion. `TimeFun` rejects such code with `E_CLOSURE_DATA`. Step 8 shows the alternative.
 

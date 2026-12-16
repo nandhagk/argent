@@ -183,7 +183,7 @@ TimeFunFails "E_NOT_CODE" nat.
 TimeFunFails "E_NOT_CODE" le_n.
 
 (** A constant of another library needs a module that mirrors its path. *)
-TimeFunFails "E_PLACE" Nat.sub.
+TimeFunFails "E_PLACE" Nat.min.
 
 (** A time function is derived once. *)
 TimeFunFails "E_TIMED" poly_id.
@@ -234,7 +234,7 @@ Module Registers (X : EMPTY).
   TimeUnfold wrapped.
 
   Module Nat.
-    TimeFun Nat.sub.
+    TimeFun Nat.min.
   End Nat.
 End Registers.
 
@@ -244,11 +244,11 @@ Fail TimeFun calls_wrapped.
 
 TimeFunFails "E_NO_TIME" calls_wrapped.
 
-Definition calls_sub (n : nat) : nat := Nat.sub n 1.
+Definition calls_min (n : nat) : nat := Nat.min n 1.
 
-Fail TimeFun calls_sub.
+Fail TimeFun calls_min.
 
-TimeFunFails "E_NO_TIME" calls_sub.
+TimeFunFails "E_NO_TIME" calls_min.
 
 (** * An ill-typed translation
 

@@ -5,6 +5,13 @@
       [positive], [N] and [Z], and for the well-founded recursors [Fix_F], [Fix], [Acc_rect]
       and [well_founded_induction_type].
     - Bounds for the common functions, and a potential lemma for each recursor.
+    - [sum_N] adds a cost over the members of a list.  The bounds [T_g_sum_le] and [T_g_inv_le]
+      of the list combinators give each element its own budget, and the [inv] forms carry an
+      invariant on the accumulator.
+    - The functions that client code calls most are registered with their bounds: [Bool.eqb],
+      [Nat.max], [Nat.sub], [Nat.ltb], [Nat.pow], [Nat.pred], [Nat.iter], [nat_rect], [Pos.size],
+      [Pos.of_succ_nat], [Pos.max], [N.mul], [N.size], [N.of_nat], [Z.lnot], [Z.log2],
+      [flat_map], [find], [concat] and [nth].
     - A time function lives in a module with the same last name as the module of its constant,
       because [TimeFun] looks for it there: [Datatypes.T_length], [List.T_rev], [Nat.T_add],
       [Pos.T_add], [N.T_add], [Z.T_add], [Wf.T_Fix].
@@ -28,6 +35,54 @@ From Argent Require Import Time Tactics.
 Import List.ListNotations.
 
 Local Open Scope N_scope.
+
+(** * Sums over lists
+
+    The bound of a loop over a list is the sum of the bounds of its elements.  [sum_N f l] is
+    that sum, with the algebra that the bounds of the list combinators use. *)
+
+Fixpoint sum_N {X : Type} (f : X -> N) (l : list X) : N :=
+  match l with
+  | [] => 0
+  | x :: l' => f x + sum_N f l'
+  end.
+
+(** A constant summand is counted once for each element. *)
+Lemma sum_N_const {X : Type} (k : N) (l : list X) :
+  sum_N (fun _ => k) l = k * N.of_nat (length l).
+Proof.
+  induction l as [| x l IH]; cbn [sum_N length]; [| rewrite IH, Nat2N.inj_succ]; lia.
+Qed.
+
+(** A pointwise bound on the members of [l] bounds the sums over [l]. *)
+Lemma sum_N_le {X : Type} (f g : X -> N) (l : list X) :
+  (forall x, In x l -> f x <= g x) -> sum_N f l <= sum_N g l.
+Proof.
+  intros Hfg. induction l as [| x l IH]; cbn [sum_N]; [lia |].
+  pose proof (Hfg x (or_introl eq_refl)).
+  pose proof (IH (fun y Hy => Hfg y (or_intror Hy))). lia.
+Qed.
+
+(** The sum of a pointwise sum is the sum of the sums. *)
+Lemma sum_N_add {X : Type} (f g : X -> N) (l : list X) :
+  sum_N (fun x => f x + g x) l = sum_N f l + sum_N g l.
+Proof.
+  induction l as [| x l IH]; cbn [sum_N]; [| rewrite IH]; lia.
+Qed.
+
+(** A constant factor passes through the sum. *)
+Lemma sum_N_scale {X : Type} (k : N) (f : X -> N) (l : list X) :
+  sum_N (fun x => k * f x) l = k * sum_N f l.
+Proof.
+  induction l as [| x l IH]; cbn [sum_N]; [| rewrite IH]; nia.
+Qed.
+
+(** The sum over an append is the sum over the two parts. *)
+Lemma sum_N_app {X : Type} (f : X -> N) (l m : list X) :
+  sum_N f (l ++ m) = sum_N f l + sum_N f m.
+Proof.
+  induction l as [| x l IH]; cbn [sum_N app]; [| rewrite IH]; lia.
+Qed.
 
 (** * Booleans, pairs and lists of the prelude
 
@@ -78,7 +133,32 @@ Proof.
   induction l as [| x l IH]; time_step.
 Qed.
 
+
+TimeFun nat_rect.
+
+(** When every step costs at most [k], [nat_rect] over [n] costs at most [k + 1] per step, plus
+    1. *)
+Lemma T_nat_rect_le {P : nat -> Type} (base : P 0%nat) (go : forall m, P m -> P (S m))
+    (T_go : forall m, P m -> N) (k : N) (n : nat) :
+  (forall m x, T_go m x <= k) -> T_nat_rect P base go T_go n <= (k + 1) * N.of_nat n + 1.
+Proof.
+  intros Hgo. induction n as [| n IH]; time_unfold T_nat_rect; [lia |].
+  pose proof (Hgo n (nat_rect P base go n)). rewrite Nat2N.inj_succ. nia.
+Qed.
 End Datatypes.
+
+(** [Bool.eqb] is defined in the module [Bool] of the standard library, so its time function
+    lives in a module named [Bool]. *)
+Module Bool.
+
+TimeFun Bool.eqb.
+
+Lemma T_eqb_le (a b : bool) : T_eqb a b <= 1.
+Proof.
+  time_step.
+Qed.
+
+End Bool.
 
 (** [map] is defined in the module [ListDef] of the standard library, so its time function lives
     in a module named [ListDef]. *)
@@ -94,6 +174,35 @@ Proof.
   intros Hf. induction l as [| x l IH]; time_step.
 Qed.
 
+(** With an invariant [Inv] on the elements and a budget per element, [map f l] costs 1 per
+    element and the sum of the budgets, plus 1. *)
+Lemma T_map_inv_le {A B : Type} (f : A -> B) (T_f : A -> N) (Inv : A -> Prop) (budget : A -> N)
+    (l : list A) :
+  (forall x, In x l -> Inv x) -> (forall x, In x l -> Inv x -> T_f x <= budget x) ->
+  T_map f T_f l <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros HInv Hf. induction l as [| x l IH]; time_unfold @T_map; cbn [length sum_N]; [lia |].
+  pose proof (Hf x (or_introl eq_refl) (HInv x (or_introl eq_refl))).
+  pose proof (IH (fun y Hy => HInv y (or_intror Hy)) (fun y Hy => Hf y (or_intror Hy))).
+  rewrite Nat2N.inj_succ. lia.
+Qed.
+
+(** With a budget per element, [map f l] costs 1 per element and the sum of the budgets, plus
+    1. *)
+Lemma T_map_sum_le {A B : Type} (f : A -> B) (T_f : A -> N) (budget : A -> N) (l : list A) :
+  (forall x, In x l -> T_f x <= budget x) ->
+  T_map f T_f l <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros Hf. apply (T_map_inv_le f T_f (fun _ => True)); auto.
+Qed.
+
+
+TimeFun List.nth.
+
+Lemma T_nth_le {A : Type} (n : nat) (l : list A) (d : A) : T_nth n l d <= N.of_nat n + 1.
+Proof.
+  revert l. induction n as [| n IH]; intros [| x l]; time_step.
+Qed.
 End ListDef.
 
 (** * Lists
@@ -125,6 +234,30 @@ Proof.
   intros Hf. induction l as [| x l IH]; time_step.
 Qed.
 
+(** With an invariant [Inv] on the elements and a budget per element, [filter f l] costs 1 per
+    element and the sum of the budgets, plus 1. *)
+Lemma T_filter_inv_le {A : Type} (f : A -> bool) (T_f : A -> N) (Inv : A -> Prop)
+    (budget : A -> N) (l : list A) :
+  (forall x, In x l -> Inv x) -> (forall x, In x l -> Inv x -> T_f x <= budget x) ->
+  T_filter f T_f l <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros HInv Hf. induction l as [| x l IH]; time_unfold @T_filter; cbn [length sum_N];
+    [lia |].
+  pose proof (Hf x (or_introl eq_refl) (HInv x (or_introl eq_refl))).
+  pose proof (IH (fun y Hy => HInv y (or_intror Hy)) (fun y Hy => Hf y (or_intror Hy))).
+  rewrite Nat2N.inj_succ. destruct (f x); lia.
+Qed.
+
+(** With a budget per element, [filter f l] costs 1 per element and the sum of the budgets,
+    plus 1. *)
+Lemma T_filter_sum_le {A : Type} (f : A -> bool) (T_f : A -> N) (budget : A -> N)
+    (l : list A) :
+  (forall x, In x l -> T_f x <= budget x) ->
+  T_filter f T_f l <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros Hf. apply (T_filter_inv_le f T_f (fun _ => True)); auto.
+Qed.
+
 Lemma T_fold_left_le {A B : Type} (f : A -> B -> A) (T_f : A -> B -> N) (k : N)
     (l : list B) (a : A) :
   (forall a b, T_f a b <= k) -> T_fold_left f T_f l a <= (k + 1) * N.of_nat (length l) + 1.
@@ -137,6 +270,62 @@ Lemma T_fold_right_le {A B : Type} (f : B -> A -> A) (T_f : B -> A -> N) (k : N)
   (forall b a, T_f b a <= k) -> T_fold_right f T_f a l <= (k + 1) * N.of_nat (length l) + 1.
 Proof.
   intros Hf. induction l as [| x l IH]; time_step.
+Qed.
+
+(** The accumulator of [fold_left f l a] keeps [Inv] when every step does, and the fold costs 1
+    per element and the sum of the budgets, plus 1, when each step [f st x] on a member [x]
+    from an accumulator that satisfies [Inv] costs at most [budget x]. *)
+Lemma T_fold_left_inv_le {A B : Type} (f : A -> B -> A) (T_f : A -> B -> N) (Inv : A -> Prop)
+    (budget : B -> N) (l : list B) (a : A) :
+  Inv a ->
+  (forall st x, Inv st -> In x l -> Inv (f st x) /\ T_f st x <= budget x) ->
+  Inv (fold_left f l a) /\
+  T_fold_left f T_f l a <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  revert a. induction l as [| x l IH]; intros a Ha Hstep; cbn [fold_left length sum_N];
+    time_unfold @T_fold_left; [split; [exact Ha | lia] |].
+  destruct (Hstep a x Ha (or_introl eq_refl)) as [Ha1 Hx].
+  destruct (IH (f a x) Ha1 (fun st y Hst Hy => Hstep st y Hst (or_intror Hy))) as [Hinv Ht].
+  rewrite Nat2N.inj_succ. split; [exact Hinv | lia].
+Qed.
+
+(** With a budget per element, [fold_left f l a] costs 1 per element and the sum of the
+    budgets, plus 1. *)
+Lemma T_fold_left_sum_le {A B : Type} (f : A -> B -> A) (T_f : A -> B -> N) (budget : B -> N)
+    (l : list B) (a : A) :
+  (forall x, In x l -> forall st, T_f st x <= budget x) ->
+  T_fold_left f T_f l a <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros Hf. refine (proj2 (T_fold_left_inv_le f T_f (fun _ => True) budget l a I _)).
+  intros st x _ Hx. split; [exact I | exact (Hf x Hx st)].
+Qed.
+
+(** The result of [fold_right f a l] keeps [Inv] when every step does, and the fold costs 1 per
+    element and the sum of the budgets, plus 1, when each step [f x st] on a member [x] from
+    an accumulator that satisfies [Inv] costs at most [budget x]. *)
+Lemma T_fold_right_inv_le {A B : Type} (f : B -> A -> A) (T_f : B -> A -> N) (Inv : A -> Prop)
+    (budget : B -> N) (a : A) (l : list B) :
+  Inv a ->
+  (forall x st, In x l -> Inv st -> Inv (f x st) /\ T_f x st <= budget x) ->
+  Inv (fold_right f a l) /\
+  T_fold_right f T_f a l <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros Ha. induction l as [| x l IH]; intros Hstep; cbn [fold_right length sum_N];
+    time_unfold @T_fold_right; [split; [exact Ha | lia] |].
+  destruct (IH (fun y st Hy => Hstep y st (or_intror Hy))) as [Hinv Ht].
+  destruct (Hstep x _ (or_introl eq_refl) Hinv) as [Hinv1 Hx].
+  rewrite Nat2N.inj_succ. split; [exact Hinv1 | lia].
+Qed.
+
+(** With a budget per element, [fold_right f a l] costs 1 per element and the sum of the
+    budgets, plus 1. *)
+Lemma T_fold_right_sum_le {A B : Type} (f : B -> A -> A) (T_f : B -> A -> N) (budget : B -> N)
+    (a : A) (l : list B) :
+  (forall x, In x l -> forall st, T_f x st <= budget x) ->
+  T_fold_right f T_f a l <= N.of_nat (length l) + sum_N budget l + 1.
+Proof.
+  intros Hf. refine (proj2 (T_fold_right_inv_le f T_f (fun _ => True) budget a l I _)).
+  intros x st Hx _. split; [exact I | exact (Hf x Hx st)].
 Qed.
 
 Lemma T_existsb_le {A : Type} (f : A -> bool) (T_f : A -> N) (k : N) (l : list A) :
@@ -162,6 +351,36 @@ Proof.
   revert m. induction l as [| x l IH]; intros [| y m]; time_step.
 Qed.
 
+
+TimeFun flat_map find concat.
+
+(** When every call of [f] costs at most [k] and returns a list of at most [L] elements,
+    [flat_map f l] costs at most [k + L + 2] per element of [l], plus 1. *)
+Lemma T_flat_map_le {A B : Type} (f : A -> list B) (T_f : A -> N) (k : N) (L : nat) (l : list A) :
+  (forall a, T_f a <= k) -> (forall a, (length (f a) <= L)%nat) ->
+  T_flat_map f T_f l <= (k + N.of_nat L + 2) * N.of_nat (length l) + 1.
+Proof.
+  intros Hf HL. induction l as [| x l IH]; time_unfold @T_flat_map; cbn [length]; [lia |].
+  pose proof (Hf x). pose proof (HL x). pose proof (Datatypes.T_app_le (f x) (flat_map f l)).
+  assert (N.of_nat (length (f x)) <= N.of_nat L) by lia. rewrite Nat2N.inj_succ. nia.
+Qed.
+
+Lemma T_find_le {A : Type} (f : A -> bool) (T_f : A -> N) (k : N) (l : list A) :
+  (forall a, T_f a <= k) -> T_find f T_f l <= (k + 1) * N.of_nat (length l) + 1.
+Proof.
+  intros Hf. induction l as [| x l IH]; time_unfold @T_find; cbn [length]; [lia |].
+  pose proof (Hf x). rewrite Nat2N.inj_succ. destruct (f x); nia.
+Qed.
+
+(** [concat] appends each list to the concatenation of the rest, so it costs the sum of the
+    lengths of the lists, plus 2 per list, plus 1. *)
+Lemma T_concat_le {A : Type} (ll : list (list A)) :
+  T_concat ll <=
+  2 * N.of_nat (length ll) + sum_N (fun l => N.of_nat (length l)) ll + 1.
+Proof.
+  induction ll as [| x ll IH]; time_unfold @T_concat; cbn [length sum_N]; [lia |].
+  pose proof (Datatypes.T_app_le x (concat ll)). rewrite Nat2N.inj_succ. lia.
+Qed.
 End List.
 
 (** * Unary natural numbers
@@ -193,6 +412,53 @@ Proof.
   revert m. induction n as [| n IH]; intros [| m]; time_step.
 Qed.
 
+
+(** * Registered functions of the standard library *)
+
+TimeFun Nat.max Nat.sub Nat.ltb Nat.pow Nat.pred Nat.iter.
+
+Lemma T_max_le (n m : nat) : T_max n m <= N.of_nat n + 1.
+Proof.
+  revert m. induction n as [| n IH]; intros [| m]; time_step.
+Qed.
+
+Lemma T_sub_le (n m : nat) : T_sub n m <= N.of_nat n + 1.
+Proof.
+  revert m. induction n as [| n IH]; intros [| m]; time_step.
+Qed.
+
+Lemma T_ltb_le (n m : nat) : T_ltb n m <= N.of_nat n + 3.
+Proof.
+  pose proof (T_leb_le (S n) m). time_unfold T_ltb. rewrite Nat2N.inj_succ in *. lia.
+Qed.
+
+Lemma T_pred_le (n : nat) : T_pred n <= 1.
+Proof.
+  time_step.
+Qed.
+
+(** [Nat.pow n m] multiplies [n] into the power of the exponent below, so its time depends on
+    the size of the powers.  When every power [n ^ j] with [j <= m] is at most [B], it takes at
+    most [N.of_nat (m + 1) * ((n + 1) * (B + 2) + 1)]. *)
+Lemma T_pow_le (n m B : nat) :
+  (forall j, (j <= m)%nat -> (n ^ j <= B)%nat) ->
+  T_pow n m <= N.of_nat m * ((N.of_nat n + 1) * (N.of_nat B + 2) + 1) + 1.
+Proof.
+  intros HB. induction m as [| m IH]; time_unfold T_pow; [lia |].
+  pose proof (IH (fun j Hj => HB j (Nat.le_trans _ _ _ Hj (Nat.le_succ_diag_r m)))).
+  pose proof (T_mul_le n (n ^ m)). pose proof (HB m (Nat.le_succ_diag_r m)).
+  rewrite Nat2N.inj_succ.
+  assert (N.of_nat (n ^ m) <= N.of_nat B) by lia. nia.
+Qed.
+
+Lemma T_iter_le {A : Type} (n : nat) (f : A -> A) (T_f : A -> N) (k : N) (x : A) :
+  (forall y, T_f y <= k) -> T_iter n f T_f x <= (k + 2) * N.of_nat n + 2.
+Proof.
+  intros Hf. time_unfold T_iter.
+  pose proof (Datatypes.T_nat_rect_le x (fun _ => f) (fun _ y => 1 + T_f y) (k + 1) n).
+  assert ((forall (m : nat) (y : A), (1 + T_f y <= k + 1))) by (intros m y; pose proof (Hf y); lia).
+  specialize (H H0). nia.
+Qed.
 End Nat.
 
 (** * Binary positive numbers
@@ -447,6 +713,60 @@ Proof.
   time_unfold T_gcd. nia.
 Qed.
 
+
+(** * Registered functions of the standard library *)
+
+TimeFun Pos.size Pos.of_succ_nat Pos.max.
+
+Lemma T_max_le (p q : positive) : T_max p q <= N.of_nat (Pos.size_nat p) + 2.
+Proof.
+  pose proof (T_compare_le p q). time_unfold T_max. lia.
+Qed.
+
+(** The number of bits of [p] as a [positive] is [Pos.size_nat p]. *)
+Lemma to_nat_size (p : positive) : Pos.to_nat (Pos.size p) = Pos.size_nat p.
+Proof.
+  induction p as [p IH | p IH |]; cbn [Pos.size Pos.size_nat]; try rewrite Pos2Nat.inj_succ, IH;
+    reflexivity.
+Qed.
+
+(** A positive number is at least its bit length. *)
+Lemma size_nat_le_to_nat (p : positive) : (Pos.size_nat p <= Pos.to_nat p)%nat.
+Proof.
+  induction p as [p IH | p IH |]; cbn [Pos.size_nat];
+    rewrite ?Pos2Nat.inj_xI, ?Pos2Nat.inj_xO, ?Pos2Nat.inj_1; lia.
+Qed.
+
+(** [Pos.size p] is at most as long as [p]. *)
+Lemma size_nat_size (p : positive) : (Pos.size_nat (Pos.size p) <= Pos.size_nat p)%nat.
+Proof.
+  pose proof (to_nat_size p). pose proof (size_nat_le_to_nat (Pos.size p)). lia.
+Qed.
+
+(** Each bit costs the loop and a successor of the bit length so far. *)
+Lemma T_size_le (p : positive) :
+  T_size p <= N.of_nat (Pos.size_nat p) * N.of_nat (Pos.size_nat p) + 1.
+Proof.
+  induction p as [p IH | p IH |]; time_unfold T_size; cbn [Pos.size_nat]; [| | lia];
+    pose proof (T_succ_le (Pos.size p)); pose proof (size_nat_size p);
+    assert (N.of_nat (Pos.size_nat (Pos.size p)) <= N.of_nat (Pos.size_nat p)) by lia;
+    rewrite Nat2N.inj_succ; nia.
+Qed.
+
+Lemma to_nat_of_succ_nat (n : nat) : Pos.to_nat (Pos.of_succ_nat n) = S n.
+Proof.
+  induction n as [| n IH]; [reflexivity |].
+  cbn [Pos.of_succ_nat]. rewrite Pos2Nat.inj_succ, IH. reflexivity.
+Qed.
+
+Lemma T_of_succ_nat_le (n : nat) : T_of_succ_nat n <= (N.of_nat n + 1) * (N.of_nat n + 1).
+Proof.
+  induction n as [| n IH]; time_unfold T_of_succ_nat; [lia |].
+  pose proof (T_succ_le (Pos.of_succ_nat n)).
+  pose proof (size_nat_le_to_nat (Pos.of_succ_nat n)).
+  rewrite to_nat_of_succ_nat in *. rewrite Nat2N.inj_succ.
+  assert (N.of_nat (Pos.size_nat (Pos.of_succ_nat n)) <= N.of_nat n + 1) by lia. nia.
+Qed.
 End Pos.
 
 (** * Binary natural numbers
@@ -596,6 +916,30 @@ Proof.
   destruct n as [| p], m as [| q]; cbn [N.ldiff N.size_nat]; try lia. apply size_nat_ldiff.
 Qed.
 
+
+(** * Registered functions of the standard library *)
+
+TimeFun N.mul N.size N.of_nat.
+
+Lemma T_mul_le (n m : N) :
+  T_mul n m <=
+  N.of_nat (N.size_nat n) * (N.of_nat (N.size_nat n) + 2 * N.of_nat (N.size_nat m) + 2) + 1.
+Proof.
+  destruct n as [| p]; destruct m as [| q]; time_unfold T_mul; cbn [N.size_nat]; try lia.
+  pose proof (Pos.T_mul_le p q). nia.
+Qed.
+
+Lemma T_size_le (n : N) : T_size n <= N.of_nat (N.size_nat n) * N.of_nat (N.size_nat n) + 2.
+Proof.
+  destruct n as [| p]; time_unfold T_size; cbn [N.size_nat]; [lia |].
+  pose proof (Pos.T_size_le p). lia.
+Qed.
+
+Lemma T_of_nat_le (n : nat) : T_of_nat n <= N.of_nat n * N.of_nat n + 1.
+Proof.
+  destruct n as [| n]; time_unfold T_of_nat; [lia |].
+  pose proof (Pos.T_of_succ_nat_le n). rewrite Nat2N.inj_succ in *. nia.
+Qed.
 End N.
 
 (** * Binary integers *)
@@ -940,6 +1284,23 @@ Proof.
   destruct a, b; time_step.
 Qed.
 
+
+(** * Registered functions of the standard library *)
+
+TimeFun Z.lnot Z.log2.
+
+Lemma T_lnot_le (a : Z) : T_lnot a <= 3 * N.of_nat (size_nat a) + 7.
+Proof.
+  pose proof (T_opp_le a). pose proof (T_pred_le (- a)).
+  assert (Hsize : size_nat (- a) = size_nat a) by (destruct a; reflexivity).
+  rewrite Hsize in *. time_unfold T_lnot. lia.
+Qed.
+
+Lemma T_log2_le (z : Z) : T_log2 z <= N.of_nat (size_nat z) * N.of_nat (size_nat z) + 2.
+Proof.
+  destruct z as [| [p | p |] | p]; time_unfold T_log2; cbn [size_nat Pos.size_nat]; try lia;
+    pose proof (Pos.T_size_le p); rewrite Nat2N.inj_succ; nia.
+Qed.
 End Z.
 
 (** * Well-founded recursion

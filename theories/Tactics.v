@@ -7,6 +7,8 @@
       an induction and [time_step].
     - The steps of [time_step] are tactics of their own, for proofs by hand: [time_unfold] (in
       Time), [time_simpl], [time_cbn], [time_pose] and [time_lin].
+    - [time_bound] proves a goal [T_f args <= e] in one call, with a fixed sequence of steps and
+      [lia] at the end.
     - [loop_bound] and [amortise] apply the potential lemmas of Loop and Amortised.
 
     For example, Std proves [T_length l <= N.of_nat (length l) + 1] by induction on [l] and
@@ -86,10 +88,9 @@ Ltac time_split H :=
 (** Add the proof [p] of a conjunction of bounds as separate hypotheses. *)
 Ltac time_pose_conj p := let H := fresh "Htime" in pose proof p as H; time_split H.
 
-Elpi Tactic time_pose.
-Elpi Accumulate Db argent.time.db.
-Elpi Accumulate File argent.time.lib.
-Elpi Accumulate lp:{{
+(** The predicates that find the bounds of the time functions in a goal.  [time_pose] and
+    [time_bound] share them. *)
+Elpi File argent.time.pose lp:{{
 % The search for instances is deterministic and uses no findall, because type checking and
 % unification of universe-polymorphic terms may declare constraints, which findall forbids.  The
 % findall in global-provers only reads facts of the database.
@@ -181,6 +182,18 @@ pred conj-of i:list term, o:term.
 conj-of [] {{ I }}.
 conj-of [P|Ps] {{ conj lp:P lp:Q }} :- conj-of Ps Q.
 
+% The first time function applied in the left-hand side of the goal.
+pred first-time i:term, o:gref.
+first-time (app [H|_]) G :- head-gref H G, coq.gref->id G Id, rex.match "^T_" Id, !.
+first-time (app L) G :- std.mem L X, first-time X G, !.
+
+}}.
+
+Elpi Tactic time_pose.
+Elpi Accumulate Db argent.time.db.
+Elpi Accumulate File argent.time.lib.
+Elpi Accumulate File argent.time.pose.
+Elpi Accumulate lp:{{
 solve (goal Ctx _ Ty _ _ as G) GL :-
   subs Ty [] Ss0, uniq Ss0 [] Ss, all-instances Ctx Ss [] Ps0, uniq Ps0 [] Ps,
   (Ps = [], !, GL = [seal G] ;
@@ -337,13 +350,9 @@ Ltac time_step_rest t :=
 Elpi Tactic time_step.
 Elpi Accumulate Db argent.time.db.
 Elpi Accumulate File argent.time.lib.
+Elpi Accumulate File argent.time.pose.
 Elpi Accumulate File argent.time.unfold.
 Elpi Accumulate lp:{{
-% The first time function applied in the left-hand side of the goal.
-pred first-time i:term, o:gref.
-first-time (app [H|_]) G :- head-gref H G, coq.gref->id G Id, rex.match "^T_" Id, !.
-first-time (app L) G :- std.mem L X, first-time X G, !.
-
 pred step i:gref, i:goal, o:list sealed-goal.
 step TG (goal _ _ Ty _ _ as G) GL :- unfold-heads [TG] Ty Ty2,
   coq.ltac.call "time_step_rest" [trm Ty2] G GL.
@@ -368,6 +377,168 @@ Tactic Notation "time_step" constr(f) := elpi time_step ltac_term:(f).
 
 (** Pose the bounds of the time functions applied in the goal. *)
 Tactic Notation "time_pose" := elpi time_pose.
+
+(** * Bounding a time function in one step
+
+    [time_bound] proves a goal [T_f args <= e] in a fixed sequence of steps, none of which
+    guesses.  It unfolds [T_f] once, simplifies, turns [N.of_nat] of sums, products, successors,
+    [Nat.max] and [Nat.min] into the same operations on [N], adds the bounds of the callees,
+    and closes the goal with [lia].  It never destructs a term and never calls [nia] unless
+    asked.  When the goal does not close, it fails, so the goal stays as it was, and the message
+    names the bounds that it added. *)
+
+(** Push [N.of_nat] through the arithmetic of [nat], in the goal and in the hypotheses. *)
+Ltac time_nat :=
+  rewrite ?Nat2N.inj_add, ?Nat2N.inj_mul, ?Nat2N.inj_succ, ?Nat2N.inj_max, ?Nat2N.inj_min in *.
+
+(** Unfold the constants in [cs], a tuple [(c1, (c2, tt))], in the goal and in the hypotheses. *)
+Ltac time_delta cs :=
+  lazymatch cs with
+  | (?c, ?rest) => try (unfold c in *); time_delta rest
+  | _ => idtac
+  end.
+
+(** Add the bounds [pf], unfold the constants [cs], normalise, and close the goal with [closer]. *)
+Ltac time_bound_close closer pf cs :=
+  time_pose_conj pf; time_delta cs; time_cbn_all; time_nat; solve [closer].
+
+Ltac time_bound_close_lia pf cs :=
+  time_bound_close ltac:(first [lia | time_lin]) pf cs.
+
+Ltac time_bound_close_nia pf cs :=
+  time_bound_close ltac:(first [lia | time_lin | nia]) pf cs.
+
+Elpi Tactic time_bound_pose.
+Elpi Accumulate Db argent.time.db.
+Elpi Accumulate File argent.time.lib.
+Elpi Accumulate File argent.time.pose.
+Elpi Accumulate File argent.time.unfold.
+Elpi Accumulate lp:{{
+% [bound-siblings G Ls Out]: Out adds to Ls the bounds that sit beside the time function G and
+% are named T_g_le, T_g_sum_le or T_g_inv_le.  A functor parameter M has M.T_g_sum_le beside
+% M.T_g, and the lookup finds it by name.
+pred bound-siblings i:gref, i:list gref, o:list gref.
+bound-siblings G Ls Out :- G = const _, !,
+  siblings G ["_le", "_sum_le", "_inv_le"] Ss, std.append Ss Ls Out.
+bound-siblings _ Ls Ls.
+
+pred siblings i:gref, i:list string, o:list gref.
+siblings _ [] [].
+siblings G [S|Ss] [L|Ls] :- sibling G "" S L, !, siblings G Ss Ls.
+siblings G [_|Ss] Ls :- siblings G Ss Ls.
+
+pred global-provers-ext i:term, o:list (pair term term).
+global-provers-ext H Ps :- head-gref H G, !, std.findall (bound G L_) Bs,
+  std.map Bs (b\ l\ b = bound _ l) Ls0, bound-siblings G Ls0 Ls, std.map Ls lemma-prover Ps.
+global-provers-ext _ [].
+
+% [inst-tys Ty Xs Ts C]: Ty is forall x̄, C, where Xs are fresh variables for x̄ and Ts are
+% their types.
+pred inst-tys i:term, o:list term, o:list term, o:term.
+inst-tys (prod _ T B) [X|Xs] [T|Ts] C :- !, inst-tys (B X) Xs Ts C.
+inst-tys C [] [] C.
+
+% [fill-premises Ctx Xs Ts]: a variable X whose type T is a quantified premise, such as
+% forall a, T_f a <= k, becomes a hypothesis of Ctx of that type.  The match also finds the
+% constant k that the lemma leaves free.
+pred fill-premises i:list prop, i:list term, i:list term.
+fill-premises _ [] _.
+fill-premises Ctx [X|Xs] [T|Ts] :- var X, T = prod _ _ _, hyp-of Ctx T X, !,
+  fill-premises Ctx Xs Ts.
+fill-premises Ctx [_|Xs] [_|Ts] :- fill-premises Ctx Xs Ts.
+
+% [hyp-of Ctx T V]: V is the first hypothesis of Ctx whose type unifies with T, read up to beta
+% reduction.  A companion such as (fun m => 1 + T_g m) makes T mention a beta redex.
+pred hyp-of i:list prop, i:term, o:term.
+hyp-of [decl V _ Ty|_] T V :- betaiota T Tn, Ty = Tn, !.
+hyp-of [_|Ctx] T V :- hyp-of Ctx T V.
+
+% [instance-ctx Ctx LT Ty S P]: P is the bound LT, of type Ty, instantiated on S, with the
+% premises that a hypothesis of Ctx proves.
+pred instance-ctx i:list prop, i:term, i:term, i:term, o:term.
+instance-ctx Ctx LT Ty S P :- inst-tys Ty Xs Ts C, lhs C Lhs, Lhs = S,
+  fill-premises Ctx Xs Ts, determined Xs Ys, coq.mk-app LT Ys P, coq.typecheck P _ ok.
+
+pred instances-ctx i:list prop, i:list (pair term term), i:term, i:list term, o:list term.
+instances-ctx _ [] _ Acc Acc.
+instances-ctx Ctx [pr LT Ty|Ps] S Acc R :- instance-ctx Ctx LT Ty S P, !,
+  instances-ctx Ctx Ps S [P|Acc] R.
+instances-ctx Ctx [_|Ps] S Acc R :- instances-ctx Ctx Ps S Acc R.
+
+pred all-instances-ctx i:list prop, i:list term, i:list term, o:list term.
+all-instances-ctx _ [] Acc Acc.
+all-instances-ctx Ctx [(app [H|_] as S)|Ss] Acc R :- !,
+  global-provers-ext H Gs, local-provers Ctx H Ls, std.append Gs Ls Ps,
+  instances-ctx Ctx Ps S Acc Acc1, all-instances-ctx Ctx Ss Acc1 R.
+all-instances-ctx Ctx [_|Ss] Acc R :- all-instances-ctx Ctx Ss Acc R.
+
+% [names Ps S]: S lists the heads of the added bounds Ps once each.
+pred names i:list term, o:string.
+names [] "none" :- !.
+names Ps S :- std.map Ps head-name Ns, dedup Ns [] Ds, std.string.concat ", " Ds S.
+
+pred head-name i:term, o:string.
+head-name (app [H|_]) S :- !, coq.term->string H S.
+head-name H S :- coq.term->string H S.
+
+pred dedup i:list string, i:list string, o:list string.
+dedup [] Seen Out :- std.rev Seen Out.
+dedup [S|Ss] Seen Out :- std.mem! Seen S, !, dedup Ss Seen Out.
+dedup [S|Ss] Seen Out :- dedup Ss [S|Seen] Out.
+
+% [tuple-of Cs T]: T is the tuple (c1, (c2, tt)) of the constants Cs.
+pred tuple-of i:list argument, o:term.
+tuple-of [] {{ tt }}.
+tuple-of [trm C|Cs] {{ pair lp:C lp:T }} :- tuple-of Cs T.
+
+solve (goal Ctx _ Ty _ [str Mode|Cs] as G) GL :-
+  tuple-of Cs T0, std.assert-ok! (coq.elaborate-skeleton T0 _ Tuple) "time_bound",
+  subs Ty [] Ss0, uniq Ss0 [] Ss, all-instances-ctx Ctx Ss [] Ps0, uniq Ps0 [] Ps,
+  names Ps Names, conj-of Ps Pf,
+  std.assert-ok! (coq.elaborate-skeleton Pf _ Pf2) "time_bound",
+  Closer is "time_bound_close_" ^ Mode,
+  (coq.ltac.call Closer [trm Pf2, trm Tuple] G GL, ! ;
+   coq.ltac.fail _ {calc ("time_bound: arithmetic does not close the goal; bounds added: " ^
+     Names)}).
+}}.
+
+Elpi Tactic time_bound_unfold.
+Elpi Accumulate Db argent.time.db.
+Elpi Accumulate File argent.time.lib.
+Elpi Accumulate File argent.time.pose.
+Elpi Accumulate File argent.time.unfold.
+Elpi Accumulate lp:{{
+% [unfold-apps G T R]: R unfolds by one step each application of G in T whose structural
+% argument is a constructor, and leaves the others folded.
+pred unfold-apps i:gref, i:term, o:term.
+unfold-apps G T R :-
+  ((pi h xs r\ copy (app [h|xs]) r :- head-gref h G, unfold-once (app [h|xs]) r, !) => copy T R).
+
+solve (goal _ _ Ty _ _ as G) GL :- time-le Ty L, !,
+  (first-time L TG, ! ; coq.ltac.fail _ "time_bound: no time function in the left-hand side"),
+  unfold-apps TG Ty Ty2, coq.ltac.call "time_change" [trm Ty2] G GL.
+solve _ _ :- coq.ltac.fail _ "time_bound: the goal must have the form T_f args <= bound".
+}}.
+
+(** [time_bound] proves [T_f args <= e].  It unfolds [T_f] once, computes the sizes, adds the
+    bounds of the callees, and closes the goal with [lia] (or, when the goal multiplies an
+    abstract constant, with [time_lin]).  The callee bounds are the lemmas of [TimeBound], the
+    lemmas [T_g_le], [T_g_sum_le] and [T_g_inv_le] beside [T_g] (also for a functor parameter),
+    and the quantified hypotheses that bound a time function.  A bound that leaves a constant
+    free, such as [T_map_le], takes it from a hypothesis [forall a, T_f a <= c].
+    - [time_bound nia] closes with [nia] as a last resort.
+    - [time_bound [k1; k2]] unfolds the constants [k1] and [k2] after adding the bounds.
+    The tactic never destructs a term.  When it fails, the goal is unchanged. *)
+Tactic Notation "time_bound" :=
+  elpi time_bound_unfold; time_simpl; time_cbn; time_nat; elpi time_bound_pose "lia".
+Tactic Notation "time_bound" "nia" :=
+  elpi time_bound_unfold; time_simpl; time_cbn; time_nat; elpi time_bound_pose "nia".
+Tactic Notation "time_bound" "[" ne_constr_list_sep(cs, ";") "]" :=
+  elpi time_bound_unfold; time_simpl; time_cbn; time_nat;
+  elpi time_bound_pose "lia" ltac_term_list:(cs).
+Tactic Notation "time_bound" "nia" "[" ne_constr_list_sep(cs, ";") "]" :=
+  elpi time_bound_unfold; time_simpl; time_cbn; time_nat;
+  elpi time_bound_pose "nia" ltac_term_list:(cs).
 
 (** * Loops and amortisation *)
 

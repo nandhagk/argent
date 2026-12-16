@@ -221,6 +221,27 @@ induction l1 as [| x r IH]; time_step.
 - If it can't close the goal, it leaves it unfolded and simplified, with the bounds posed.
 - `time_step f` unfolds the time function of `f` instead.
 
+### `time_bound`
+
+Proves a bound `T_f args <= e` in a fixed sequence of steps and never guesses.
+
+```coq
+induction l as [| x l IH]; time_bound.
+```
+
+- Unfolds the time function on the left by one step, as `time_step` does. A recursive call whose structural argument isn't a constructor stays folded.
+- Runs `time_simpl` and `time_cbn`, then rewrites `N.of_nat` over `+`, `*`, `S`, `Nat.max` and `Nat.min` into the same operations on `N`.
+- Adds the bounds of the callees: those of `time_pose`, and for a callee `T_g` also the lemmas `T_g_sum_le` and `T_g_inv_le` next to it. This holds for a functor parameter `M`, so `M.T_g_sum_le` is found.
+- Adds a bound that leaves a constant free, such as `T_map_le` with its `k`, when a hypothesis has the form of its premise, read up to beta reduction. The hypothesis `forall m, 1 + Nat.T_add n m <= c` gives `k := c` for a callback `fun m => n + m`.
+- Closes the goal with `lia`, or with `time_lin` when an abstract constant multiplies a term.
+- Never destructs a term, so a bound on a conditional needs `destruct` first.
+- On failure it leaves the goal as it was and reports the bounds it added, for example `bounds added: Nat.T_add_le`.
+- `time_bound nia` tries `nia` last.
+- `time_bound [k1; k2]` unfolds the constants `k1` and `k2` in the goal and the hypotheses, after adding the bounds. `time_bound nia [k1; k2]` does both.
+- `time_pose` skips `T_map_le`, `T_filter_le` and `T_fold_left_le`, because their constant `k` comes before the list. `time_bound` adds them.
+
+Tested in `tests/TestsBound.v`.
+
 ### `time_lin`
 
 Closes a goal that is linear once each product with an abstract constant counts as one variable, such as `c_map * (bits k + 1)` with `c_map` a `Parameter` of a signature.
@@ -353,6 +374,55 @@ End MAP.
 - The contracts are `Parameter`s of the module type, so they add no axiom: every instance must prove them.
 - Full example: `examples/KeyedMap.v`.
 
+## Sums and per-element bounds
+
+In `Argent.Std`. `sum_N f l` is the sum of `f x` over the members `x` of `l`.
+
+- `sum_N_const k l`: `sum_N (fun _ => k) l = k * N.of_nat (length l)`.
+- `sum_N_le f g l`: `f x <= g x` for every `x` in `l` gives `sum_N f l <= sum_N g l`.
+- `sum_N_add f g l`: the sum of `f x + g x` is `sum_N f l + sum_N g l`.
+- `sum_N_scale k f l`: the sum of `k * f x` is `k * sum_N f l`.
+- `sum_N_app f l m`: `sum_N f (l ++ m) = sum_N f l + sum_N f m`.
+
+`T_map_le`, `T_filter_le`, `T_fold_left_le` and `T_fold_right_le` charge the same `k` to every element, and they are unchanged. The lemmas below charge `budget x` to each member `x` of the list. The bound is `N.of_nat (length l) + sum_N budget l + 1`, and the premises quantify over members (`In x l`).
+
+- `List.T_fold_left_sum_le f T_f budget l a`: `T_f st x <= budget x` for every `x` in `l` and every `st`.
+- `List.T_fold_left_inv_le f T_f Inv budget l a`: `Inv a`, and for every `st` with `Inv st` and every `x` in `l`, `Inv (f st x)` and `T_f st x <= budget x`. It concludes `Inv (fold_left f l a)` and the bound.
+- `List.T_fold_right_sum_le` and `List.T_fold_right_inv_le`: the same for `fold_right f a l`, with the step `f x st`.
+- `ListDef.T_map_sum_le` and `List.T_filter_sum_le`: `T_f x <= budget x` for every `x` in `l`.
+- `ListDef.T_map_inv_le` and `List.T_filter_inv_le`: there is no accumulator, so the invariant `Inv` is on the elements. Every `x` in `l` satisfies `Inv x`, and `Inv x` gives `T_f x <= budget x`.
+
+Tested in `tests/TestsCombinators.v`.
+
+## Registered functions
+
+`Argent.Std` derives the time functions of these standard-library functions, with a bound `T_g_le` next to each. A file that calls one of them needs no `TimeFun` for it.
+
+| Function | Module | Bound |
+|---|---|---|
+| `Bool.eqb` | `Bool` | `T_eqb a b <= 1` |
+| `Nat.max`, `Nat.sub` | `Nat` | `<= N.of_nat n + 1` |
+| `Nat.ltb` | `Nat` | `T_ltb n m <= N.of_nat n + 3` |
+| `Nat.pred` | `Nat` | `T_pred n <= 1` |
+| `Nat.pow` | `Nat` | `T_pow_le n m B`: `n ^ j <= B` for `j <= m` gives `T_pow n m <= N.of_nat m * ((N.of_nat n + 1) * (N.of_nat B + 2) + 1) + 1` |
+| `Nat.iter` | `Nat` | `T_f y <= k` for every `y` gives `T_iter n f T_f x <= (k + 2) * N.of_nat n + 2` |
+| `nat_rect` | `Datatypes` | `T_go m x <= k` for every `m` and `x` gives `T_nat_rect P base go T_go n <= (k + 1) * N.of_nat n + 1` |
+| `Pos.size` | `Pos` | `T_size p <= s * s + 1`, with `s = N.of_nat (Pos.size_nat p)` |
+| `Pos.of_succ_nat` | `Pos` | `T_of_succ_nat n <= (N.of_nat n + 1) * (N.of_nat n + 1)` |
+| `Pos.max` | `Pos` | `T_max p q <= N.of_nat (Pos.size_nat p) + 2` |
+| `N.mul` | `N` | `T_mul n m <= s * (s + 2 * t + 2) + 1`, with `s` and `t` the `N.size_nat` of `n` and `m` as `N.of_nat` |
+| `N.size` | `N` | `T_size n <= s * s + 2` |
+| `N.of_nat` | `N` | `T_of_nat n <= N.of_nat n * N.of_nat n + 1` |
+| `Z.lnot` | `Z` | `T_lnot a <= 3 * N.of_nat (Z.size_nat a) + 7` |
+| `Z.log2` | `Z` | `T_log2 z <= s * s + 2`, with `s = N.of_nat (Z.size_nat z)` |
+| `flat_map` | `List` | `T_f a <= k` and `length (f a) <= L` for every `a` give `T_flat_map f T_f l <= (k + N.of_nat L + 2) * N.of_nat (length l) + 1` |
+| `find` | `List` | `T_f a <= k` for every `a` gives `T_find f T_f l <= (k + 1) * N.of_nat (length l) + 1` |
+| `concat` | `List` | `T_concat ll <= 2 * N.of_nat (length ll) + sum_N (fun l => N.of_nat (length l)) ll + 1` |
+| `nth` | `ListDef` | `T_nth n l d <= N.of_nat n + 1` |
+
+- `Std` registers these, so a file that runs `TimeFun` on one of them fails with `E_TIMED`.
+- Tested in `tests/TestsCombinators.v`.
+
 ## Amortised bounds, loops and well-founded recursion
 
 All of these bound a cost with a potential `Phi`, a number attached to each state.
@@ -377,6 +447,8 @@ In `Argent.Loop`.
 - `T_loop_le` and `T_loop_fuel_le`: if each step that continues keeps `Inv` and satisfies `T_step s + Phi s1 < Phi s`, and each step that stops costs at most `Tstop`, then the loop from `s` costs at most `Phi s + Tstop + 1`.
 - The potential must drop by more than the step costs, because each iteration also costs one call.
 - The bounds hold for every proof and every amount of fuel.
+- `T_loop_fuel_inv_le step T_step Inv c`: if each continuing step keeps `Inv` and each step from a state with `Inv` costs at most `c`, then `T_loop_fuel step T_step fuel s <= (c + 1) * N.of_nat fuel + 1` from every `s` with `Inv s`.
+- `T_loop_fuel_amort_le step T_step Inv Phi allow stop`: if each continuing step keeps `Inv` and satisfies `T_step s + Phi s1 <= Phi s + allow`, and each step that stops costs at most `stop`, then `T_loop_fuel step T_step fuel s <= Phi s + (allow + 1) * N.of_nat fuel + stop + 1`. The potential may stay the same, because the bound counts the fuel.
 
 ### Well-founded recursion
 

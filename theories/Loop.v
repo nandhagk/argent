@@ -9,6 +9,9 @@
     - Both bounds come from a potential [Phi]: each step pays its own cost and the cost of its
       call from a strict decrease of [Phi].  The bounds hold for every accessibility proof and
       every amount of fuel.
+    - The fuel loop has two more bounds that count the fuel: [T_loop_fuel_inv_le] charges at most
+      [c] for each step under an invariant, and [T_loop_fuel_amort_le] lets the potential rise by
+      an allowance for each step.
 
     For example, a countdown whose step goes from [n + 1] to [n] and costs 1 meets the premises
     of [T_loop_le] with the potential [fun n => 2 * n] and a last step of cost 1.  So the loop
@@ -84,4 +87,41 @@ Proof.
   - destruct (step s) as [s1 | r] eqn:Hstep.
     + destruct (Hgo s s1 Hinv Hstep) as [Hinv1 Hdec]. specialize (IH s1 Hinv1). lia.
     + specialize (Hstop s r Hinv Hstep). lia.
+Qed.
+
+(** The bound of [T_loop_fuel_le] with a state invariant and a cost per step.  When every
+    continuing step keeps [Inv] and every step from a state with [Inv] costs at most [c], the
+    loop costs at most [c + 1] per unit of fuel, plus 1.  The bound does not depend on the
+    state. *)
+Theorem T_loop_fuel_inv_le {St R : Type} (step : St -> St + R) (T_step : St -> N)
+    (Inv : St -> Prop) (c : N) :
+  (forall s s1, Inv s -> step s = inl s1 -> Inv s1) ->
+  (forall s, Inv s -> (T_step s <= c)%N) ->
+  forall fuel s, Inv s -> (T_loop_fuel step T_step fuel s <= (c + 1) * N.of_nat fuel + 1)%N.
+Proof.
+  intros Hkeep Hcost fuel. induction fuel as [| fuel IH]; intros s Hinv;
+    time_unfold @T_loop_fuel; [lia |].
+  rewrite Nat2N.inj_succ. pose proof (Hcost s Hinv).
+  destruct (step s) as [s1 | r] eqn:Hstep.
+  - pose proof (IH s1 (Hkeep s s1 Hinv Hstep)). nia.
+  - nia.
+Qed.
+
+(** The bound of [T_loop_fuel_le] with a non-strict potential.  Each continuing step pays for
+    itself, and for the rise of the potential, from an allowance [allow] per step, and the last
+    step costs at most [stop].  Then the loop from [s] costs at most [Phi s], plus [allow + 1]
+    per unit of fuel, plus [stop + 1]. *)
+Theorem T_loop_fuel_amort_le {St R : Type} (step : St -> St + R) (T_step : St -> N)
+    (Inv : St -> Prop) (Phi : St -> N) (allow stop : N) :
+  (forall s s1, Inv s -> step s = inl s1 ->
+    Inv s1 /\ (T_step s + Phi s1 <= Phi s + allow)%N) ->
+  (forall s r, Inv s -> step s = inr r -> (T_step s <= stop)%N) ->
+  forall fuel s, Inv s ->
+    (T_loop_fuel step T_step fuel s <= Phi s + (allow + 1) * N.of_nat fuel + stop + 1)%N.
+Proof.
+  intros Hgo Hstop fuel. induction fuel as [| fuel IH]; intros s Hinv;
+    time_unfold @T_loop_fuel; [lia |].
+  rewrite Nat2N.inj_succ. destruct (step s) as [s1 | r] eqn:Hstep.
+  - destruct (Hgo s s1 Hinv Hstep) as [Hinv1 Hpay]. pose proof (IH s1 Hinv1). nia.
+  - pose proof (Hstop s r Hinv Hstep). nia.
 Qed.
