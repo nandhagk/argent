@@ -508,19 +508,24 @@ Elpi Accumulate File argent.time.lib.
 Elpi Accumulate File argent.time.pose.
 Elpi Accumulate File argent.time.unfold.
 Elpi Accumulate lp:{{
+% [time-head L TG]: the left side L is an application of the time function TG.
+pred time-head i:term, o:gref.
+time-head (app [H|_]) G :- head-gref H G, coq.gref->id G Id, rex.match "^T_" Id, !.
+
 % [unfold-apps G T R]: R unfolds by one step each application of G in T whose structural
 % argument is a constructor, and leaves the others folded.
 pred unfold-apps i:gref, i:term, o:term.
 unfold-apps G T R :-
   ((pi h xs r\ copy (app [h|xs]) r :- head-gref h G, unfold-once (app [h|xs]) r, !) => copy T R).
 
-solve (goal _ _ Ty _ _ as G) GL :- time-le Ty L, !,
-  (first-time L TG, ! ; coq.ltac.fail _ "time_bound: no time function in the left-hand side"),
+solve (goal _ _ Ty _ _ as G) GL :- time-le Ty L, time-head L TG, !,
   unfold-apps TG Ty Ty2, coq.ltac.call "time_change" [trm Ty2] G GL.
+solve (goal _ _ Ty _ _ as G) [seal G] :- time-le Ty _, !.
 solve _ _ :- coq.ltac.fail _ "time_bound: the goal must have the form T_f args <= bound".
 }}.
 
-(** [time_bound] proves [T_f args <= e].  It unfolds [T_f] once, computes the sizes, adds the
+(** [time_bound] proves [T_f args <= e].  It unfolds [T_f] once when the left side is headed by
+    [T_f], and leaves a goal that was unfolded by hand as it is.  It computes the sizes, adds the
     bounds of the callees, and closes the goal with [lia] (or, when the goal multiplies an
     abstract constant, with [time_lin]).  The callee bounds are the lemmas of [TimeBound], the
     lemmas [T_g_le], [T_g_sum_le] and [T_g_inv_le] beside [T_g] (also for a functor parameter),
