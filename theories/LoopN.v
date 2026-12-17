@@ -6,6 +6,8 @@
     - Each step decrements the fuel with [N.pred], which costs an amortized constant.  The zero
       bits of the fuel pay for the carries ([loopN_zero_bits]), so [T_loopN_le] and
       [T_loopN_amort] bound the loop by the steps plus the bit length of the fuel.
+    - [T_loopN_inv_le] bounds a loop whose steps cost at most [c] under an invariant by
+      [c + c_loopN] per unit of fuel, the bit length of the fuel and 3.
     - [loopN_done] proves that a decreasing potential finishes the loop with enough fuel.
     - [loopN_fuel_eq] equates [loopN] on [N.of_nat n] with [loop_fuel] on [n], so a proof
       about [loop_fuel] carries over.
@@ -253,4 +255,70 @@ Theorem loopN_fuel_eq {S R : Type} (step : S -> S + R) (n : nat) (s : S) :
   loopN step (N.of_nat n) s = loop_fuel step n s.
 Proof.
   unfold loopN. apply loopN_fuel_eq_acc. reflexivity.
+Qed.
+
+(** * A bound from a cost per step *)
+
+(** The product of the cost per unit of fuel with the fuel, split at one unit of fuel. *)
+Local Lemma loopN_mul_pred (k : N) (p : positive) :
+  (k * N.pos p = k * N.pred (N.pos p) + k)%N.
+Proof.
+  rewrite <- N.mul_succ_r, N.succ_pred; [reflexivity | discriminate].
+Qed.
+
+(** When every state that the loop reaches keeps [Inv] and costs at most [c] per step, the loop
+    costs at most [c + c_loopN] per unit of fuel, the bit length of the fuel and 3.  The bound
+    does not depend on the state. *)
+Theorem T_loopN_inv_le : forall S R (step : S -> S + R) T_step (Inv : S -> Prop) (c : N)
+    fuel s,
+  (forall s s1, Inv s -> step s = inl s1 -> Inv s1) ->
+  (forall s, Inv s -> T_step s <= c)%N ->
+  Inv s ->
+  (T_loopN step T_step fuel s <=
+    (c + c_loopN) * fuel + N.of_nat (N.size_nat fuel) + 3)%N.
+Proof.
+  intros S R step T_step Inv c fuel s Hkeep Hcost Hinv.
+  assert (Hbound : forall (fs : N * S) (Hacc : Acc loopN_lt fs),
+    Inv (snd fs) ->
+    (T_loop loopN_lt (loopN_step step) (fun fs => T_loopN_step step T_step fs) fs Hacc +
+      match loop loopN_lt (loopN_step step) fs Hacc with
+      | inl _ => 0 | inr _ => 0
+      end <= (c + c_loopN) * fst fs + loopN_zero_bits (fst fs) + 2)%N).
+  { apply (@loopN_acc_credit (N * S) (S + R) loopN_lt (loopN_step step)
+      (fun fs => T_loopN_step step T_step fs) (fun fs => Inv (snd fs))
+      (fun fs => ((c + c_loopN) * fst fs + loopN_zero_bits (fst fs) + 2)%N)
+      (fun result => match result with inl _ => 0%N | inr _ => 0%N end)).
+    - intros [n s0] [n1 s1] Hlt Hinv0 Hstep.
+      destruct n as [|p]; [discriminate Hstep|].
+      cbn [loopN_step] in Hstep.
+      destruct (step s0) as [s2|r] eqn:E; [|discriminate].
+      inversion Hstep; subst n1 s1.
+      split; [exact (Hkeep s0 s2 Hinv0 E) |].
+      pose proof (loopN_pred_credit (N.pos p)) as Hpred.
+      pose proof (Hcost s0 Hinv0) as Hc.
+      assert (Hmul := loopN_mul_pred (c + c_loopN) p).
+      cbn [N.pred] in Hpred.
+      time_unfold @T_loopN_step. cbn [fst snd]. rewrite E. unfold c_loopN in *.
+      cbn [N.pred] in *. lia.
+    - intros [n s0] result Hinv0 Hstep.
+      destruct n as [|p].
+      + cbn [loopN_step] in Hstep. injection Hstep as Hresult. subst result.
+        time_unfold @T_loopN_step. cbn [fst snd loopN_zero_bits]. lia.
+      + cbn [loopN_step] in Hstep.
+        destruct (step s0) as [s1|r] eqn:E; [discriminate|].
+        injection Hstep as Hresult. subst result.
+        pose proof (Hcost s0 Hinv0) as Hc.
+        assert (Hmul := loopN_mul_pred (c + c_loopN) p). unfold c_loopN in *.
+        time_unfold @T_loopN_step. cbn [fst snd]. rewrite E.
+        lia. }
+  time_unfold @T_loopN. unfold loopN.
+  match goal with
+  | |- context [T_loop _ _ _ _ ?Hacc] =>
+      pose proof (Hbound (fuel, s) Hacc Hinv) as Hloop
+  end.
+  pose proof (loopN_zero_bits_le_size fuel) as Hsize.
+  cbn [fst snd] in Hloop.
+  assert (Hzero : forall x : S + R, match x with inl _ => 0%N | inr _ => 0%N end = 0%N)
+    by (intros [|]; reflexivity).
+  rewrite Hzero in Hloop. lia.
 Qed.
