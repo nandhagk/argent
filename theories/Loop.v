@@ -1,11 +1,13 @@
 (** * Loops
 
     A loop whose state doesn't get structurally smaller is not a [Fixpoint] that Rocq accepts.
-    Two ways to write one, each with a lemma that bounds its time:
+    Ways to write one, each with a lemma that bounds its time:
     - [loop] takes a step function that returns either a smaller state, with a proof that it is
       smaller, or a result.  It recurses on an accessibility proof.  Extraction erases the
       proof, so the extracted code is a plain recursive function without fuel.
-    - [loop_fuel] runs the step function at most [fuel] times, with fuel computed from the data.
+    - [loop_fuel] runs the step function at most [fuel] times, with unary fuel.  It is the
+      reference for specifications and proofs.  Code uses [loop] or [loopN], the loop of
+      [LoopN] with binary fuel, which [loopN_fuel_eq] equates with [loop_fuel].
     - Both bounds come from a potential [Phi]: each step pays its own cost and the cost of its
       call from a strict decrease of [Phi].  The bounds hold for every accessibility proof and
       every amount of fuel.
@@ -63,7 +65,8 @@ Qed.
 (** * The fuel loop *)
 
 (** Iterate [step] from [s] at most [fuel] times.  [inl s] is the state where the fuel ran
-    out, and [inr r] is a result. *)
+    out, and [inr r] is a result.  The fuel is unary, so this loop is the reference for
+    specifications and proofs.  Code uses [loop] or [loopN]. *)
 Fixpoint loop_fuel {St R : Type} (step : St -> St + R) (fuel : nat) (s : St) : St + R :=
   match fuel with
   | 0 => inl s

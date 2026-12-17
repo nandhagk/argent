@@ -4,9 +4,10 @@
     [find] returns the root of the class of a key, and [union] merges two classes.
     - The keys and the maps are a functor parameter.  The code assumes only the laws of a
       map, and that [eqb], [get] and [set] take at most [c_map] steps.
-    - [find] walks to the root with a fuel loop, then a second fuel loop points every key of
-      the path at the root.  [union] links the root of lower rank under the other root.  The
-      fuel is [top u + 1], where [top u] bounds every rank.
+    - [find] walks to the root with a binary-fuel loop ([loopN]), then a second one points every
+      key of the path at the root.  [union] links the root of lower rank under the other root.
+      Ranks and fuel are numbers in [N].  The fuel is [top u + 1], where [top u] bounds every
+      rank.
     - [UnionFindCode.v] has the map signatures and the code, and [UnionFindLaws.v] has the
       invariant and the functional proofs.  This file states the time and holds the examples.
     - [UnionFind] proves the functional laws.  [find_repr] says that [find] returns the
@@ -22,12 +23,12 @@
 
     For example, after [union ka kb] and [union kc kd], the union of the two classes has a
     root of rank 2, and [find kd] on the result takes 56 steps, within the bound
-    [(3 * c_map + 19) * (log2 4 + 1)] of [find_time].
+    [(3 * c_map + 2 * c_loopN + 24) * (log2 4 + 1)] of [find_time].
 
-    Builds on: Time Tactics Loop Complexity Std Trie UnionFindCode UnionFindLaws *)
+    Builds on: Time Tactics Loop LoopN Complexity Std Trie UnionFindCode UnionFindLaws *)
 
 From Stdlib Require Import List PArith NArith Arith Lia.
-From Argent Require Import Time Tactics Loop Complexity Std.
+From Argent Require Import Time Tactics Loop LoopN Complexity Std.
 From Argent.Examples Require Trie.
 From Argent.Examples Require Import UnionFindCode UnionFindLaws.
 Import List.ListNotations ComplexityNotations.
@@ -44,8 +45,8 @@ Module UnionFindT (M : MAP_T).
   TimeFun empty parent_of rank_of add_elem make reparent root_step root compress_step compress
     find link union.
 
-  Local Open Scope N_scope.
 
+  Local Open Scope N_scope.
   (** A step towards the root costs one call and one lookup. *)
   Lemma T_root_step_le p x : T_root_step p x <= M.c_map + 1.
   Proof.
@@ -58,23 +59,38 @@ Module UnionFindT (M : MAP_T).
     destruct s as [cur p]. time_unfold @T_compress_step. destruct (M.get cur p); time_bound.
   Qed.
 
-  (** The loop that finds the root costs a constant per unit of fuel, which is [top u + 1]. *)
-  Lemma T_root_le u x : T_root u x <= (M.c_map + 2) * (N.of_nat (top u) + 1) + 4.
+  (** The bit length of a rank is at most the rank, which is at most [top u]. *)
+  Lemma size_rank_le u x : ranked u -> N.of_nat (N.size_nat (rk u x)) <= top u.
   Proof.
-    pose proof (T_loop_fuel_inv_le (root_step (parent u)) (fun s => T_root_step (parent u) s)
-      (fun _ => True) (M.c_map + 1) (fun _ _ _ _ => I) (fun s _ => T_root_step_le _ s)
-      (S (top u)) x I) as Hloop.
+    intros Hr. pose proof (N.size_nat_le (rk u x)). pose proof (rank_top u Hr x). lia.
+  Qed.
+
+  (** The loop that finds the root costs, for each unit of the fuel [top u + 1], one step
+      ([M.c_map + 1]), the decrement of the fuel ([c_loopN]), one for the bit length of the
+      fuel and one for [N.succ (top u)].  The calls of [root], [parent] and [top] cost 3, and the
+      loop costs 3 more. *)
+  Lemma T_root_le u x : T_root u x <= (M.c_map + c_loopN + 3) * (top u + 1) + 6.
+  Proof.
+    pose proof (T_loopN_inv_le _ _ (root_step (parent u))
+      (fun s => T_root_step (parent u) s) (fun _ => True) (M.c_map + 1) (N.succ (top u)) x
+      (fun _ _ _ _ => I) (fun s _ => T_root_step_le _ s) I) as Hloop.
+    pose proof (N.size_nat_le (N.succ (top u))). pose proof (N.size_nat_le (top u)).
     time_bound.
   Qed.
 
-  (** The loop that compresses the path costs a constant per unit of fuel. *)
-  Lemma T_compress_le r x u : T_compress r x u <= (2 * M.c_map + 2) * (N.of_nat (top u) + 1) + 5.
+  (** The loop that compresses the path costs, for each unit of fuel, one step
+      ([2 * M.c_map + 1]), the decrement of the fuel, one for its bit length and one for
+      [N.succ (top u)].  The calls of [compress], [parent], [top] and [snd] cost 4, and the loop
+      costs 3 more. *)
+  Lemma T_compress_le r x u :
+    T_compress r x u <= (2 * M.c_map + c_loopN + 3) * (top u + 1) + 7.
   Proof.
-    pose proof (T_loop_fuel_inv_le (compress_step r) (fun s => T_compress_step r s)
-      (fun _ => True) (2 * M.c_map + 1) (fun _ _ _ _ => I) (fun s _ => T_compress_step_le r s)
-      (S (top u)) (x, parent u) I) as Hloop.
+    pose proof (T_loopN_inv_le _ _ (compress_step r) (fun s => T_compress_step r s)
+      (fun _ => True) (2 * M.c_map + 1) (N.succ (top u)) (x, parent u)
+      (fun _ _ _ _ => I) (fun s _ => T_compress_step_le r s) I) as Hloop.
+    pose proof (N.size_nat_le (N.succ (top u))). pose proof (N.size_nat_le (top u)).
     time_unfold @T_compress.
-    destruct (loop_fuel (compress_step r) (S (top u)) (x, parent u)) as [s | p]; time_bound.
+    destruct (loopN (compress_step r) (N.succ (top u)) (x, parent u)) as [s | p]; time_bound.
   Qed.
 
   (** Replacing the links costs a constant. *)
@@ -83,8 +99,10 @@ Module UnionFindT (M : MAP_T).
     time_bound.
   Qed.
 
-  (** A find takes time linear in [top u + 1]. *)
-  Lemma T_find_le x u : T_find x u <= (3 * M.c_map + 4) * (N.of_nat (top u) + 1) + 15.
+  (** A find is a call, a root search, a compression and a replacement of the links, so it takes
+      time linear in [top u + 1]. *)
+  Lemma T_find_le x u :
+    T_find x u <= (3 * M.c_map + 2 * c_loopN + 6) * (top u + 1) + 18.
   Proof.
     pose proof (T_root_le u x). pose proof (T_compress_le (root u x) x u). time_bound.
   Qed.
@@ -107,21 +125,28 @@ Module UnionFindT (M : MAP_T).
     time_bound.
   Qed.
 
-  (** A link compares two ranks, each at most [top u], so it takes time linear in [top u]. *)
-  Lemma T_link_le x y u : ranked u -> T_link x y u <= 4 * M.c_map + 3 * N.of_nat (top u) + 30.
+  (** A link compares two ranks, each at most [top u], so it takes time linear in [top u].  The
+      call and the two reads of a rank cost [2 * M.c_map + 5].  A tie, the dearest case, adds two
+      comparisons, two increments of the rank and a maximum, each at most [top u] plus a
+      constant (3, 3, 1, 1 and 3), two updates ([2 * M.c_map]), and 4 for the calls of [parent],
+      [rank], [top] and [elems]. *)
+  Lemma T_link_le x y u : ranked u -> T_link x y u <= 4 * M.c_map + 5 * top u + 20.
   Proof.
-    intros Hr. pose proof (rank_top u Hr x) as Hx. pose proof (rank_top u Hr y) as Hy.
-    unfold rk in Hx, Hy.
-    assert (Hx' : N.of_nat (rank_of (rank u) x) <= N.of_nat (top u)) by lia.
-    assert (Hy' : N.of_nat (rank_of (rank u) y) <= N.of_nat (top u)) by lia.
+    intros Hr. pose proof (size_rank_le u x Hr) as Hx. pose proof (size_rank_le u y Hr) as Hy.
+    pose proof (N.size_nat_le (top u)) as Htop. unfold rk in Hx, Hy.
+    pose proof (N.size_nat_le (rank_of (rank u) x)) as Hx'.
     time_unfold @T_link. cbv zeta.
-    destruct (Nat.ltb (rank_of (rank u) x) (rank_of (rank u) y));
-      [| destruct (Nat.ltb (rank_of (rank u) y) (rank_of (rank u) x))]; time_bound.
+    destruct (rank_of (rank u) x <? rank_of (rank u) y);
+      [| destruct (rank_of (rank u) y <? rank_of (rank u) x)]; time_bound.
   Qed.
 
-  (** A union is two finds, one key comparison and one link, so it takes time linear in
+  (** A union is two finds, one key comparison and one link.  The finds cost
+      [3 * M.c_map + 2 * c_loopN + 6] per unit of [top u + 1] and 18 more each, the link costs
+      [5 * top u + 4 * M.c_map + 20], and the calls, the lookups and the comparison of keys cost
+      [3 * M.c_map + 3].  The sum is at most [13 * M.c_map + 4 * c_loopN + 76] per unit of
       [top u + 1]. *)
-  Lemma T_union_le x y u : wf u -> T_union x y u <= (13 * M.c_map + 75) * (N.of_nat (top u) + 1).
+  Lemma T_union_le x y u :
+    wf u -> T_union x y u <= (13 * M.c_map + 4 * c_loopN + 76) * (top u + 1).
   Proof.
     intros Hwf. pose proof (T_find_le x u) as Hfx. time_unfold @T_union.
     destruct (M.get x (rank u)) as [kx |]; [| time_bound].
@@ -136,26 +161,22 @@ Module UnionFindT (M : MAP_T).
 
   (** * Time in the number of elements *)
 
-  (** The bound [top u] is at most [log2] of the number of elements. *)
-  Lemma top_le_log u : wf u -> N.of_nat (top u) <= N.of_nat (Nat.log2 (length (elems u))).
-  Proof.
-    intros Hwf. pose proof (top_log u Hwf). lia.
-  Qed.
-
-  (** A find costs at most [3 * c_map + 19] per level, and there are [log2 n + 1] levels for [n]
-      elements. *)
+  (** A find costs at most [3 * c_map + 2 * c_loopN + 24] per level, and there are [log2 n + 1]
+      levels for [n] elements.  The 24 is the 6 of a level and the 18 of the calls. *)
   Theorem T_find_log_le x u :
-    wf u -> T_find x u <= (3 * M.c_map + 19) * (N.of_nat (Nat.log2 (length (elems u))) + 1).
+    wf u -> T_find x u <=
+      (3 * M.c_map + 2 * c_loopN + 24) * (N.log2 (N.of_nat (length (elems u))) + 1).
   Proof.
-    intros Hwf. pose proof (T_find_le x u) as Hfind. pose proof (top_le_log u Hwf).
+    intros Hwf. pose proof (T_find_le x u) as Hfind. pose proof (top_log u Hwf).
     nia.
   Qed.
 
-  (** A union costs at most [13 * c_map + 75] per level. *)
+  (** A union costs at most [13 * c_map + 4 * c_loopN + 76] per level. *)
   Theorem T_union_log_le x y u :
-    wf u -> T_union x y u <= (13 * M.c_map + 75) * (N.of_nat (Nat.log2 (length (elems u))) + 1).
+    wf u -> T_union x y u <=
+      (13 * M.c_map + 4 * c_loopN + 76) * (N.log2 (N.of_nat (length (elems u))) + 1).
   Proof.
-    intros Hwf. pose proof (T_union_le x y u Hwf) as Hunion. pose proof (top_le_log u Hwf).
+    intros Hwf. pose proof (T_union_le x y u Hwf) as Hunion. pose proof (top_log u Hwf).
     nia.
   Qed.
 
@@ -167,17 +188,17 @@ Module UnionFindT (M : MAP_T).
 
   (** [find] takes time [𝑂(log n)] for [n] elements. *)
   Theorem find_complexity :
-    T_find x u ∈ 𝑂(N.of_nat (Nat.log2 (length (elems u)))) for (x, u) | wf u.
+    T_find x u ∈ 𝑂(N.log2 (N.of_nat (length (elems u)))) for (x, u) | wf u.
   Proof.
-    apply bigO_intro with (c := 3 * M.c_map + 19). intros [x u] Hwf.
+    apply bigO_intro with (c := 3 * M.c_map + 2 * c_loopN + 24). intros [x u] Hwf.
     pose proof (T_find_log_le x u Hwf). lia.
   Qed.
 
   (** [union] takes time [𝑂(log n)] for [n] elements. *)
   Theorem union_complexity :
-    T_union x y u ∈ 𝑂(N.of_nat (Nat.log2 (length (elems u)))) for (x, y, u) | wf u.
+    T_union x y u ∈ 𝑂(N.log2 (N.of_nat (length (elems u)))) for (x, y, u) | wf u.
   Proof.
-    apply bigO_intro with (c := 13 * M.c_map + 75). intros [[x y] u] Hwf.
+    apply bigO_intro with (c := 13 * M.c_map + 4 * c_loopN + 76). intros [[x y] u] Hwf.
     pose proof (T_union_log_le x y u Hwf). lia.
   Qed.
 End UnionFindT.
@@ -296,7 +317,7 @@ Example union_keeps_other_classes :
   SmallMap.eqb (fst (U.find kc ab)) (fst (U.find ka ab)) = false := eq_refl.
 
 (** Union of equal ranks adds one to the rank of the root, and the root is the first key. *)
-Example union_raises_rank : U.rk abcd ka = 2 /\ top abcd = 2.
+Example union_raises_rank : U.rk abcd ka = 2%N /\ top abcd = 2%N.
 Proof.
   split; reflexivity.
 Qed.
@@ -307,7 +328,7 @@ Qed.
 Example union_links_lower_rank :
   SmallMap.get kc (parent (U.union ka kc ab)) = Some ka /\
   SmallMap.get kc (parent (U.union kc ka ab)) = Some ka /\
-  U.rk (U.union kc ka ab) ka = 1.
+  U.rk (U.union kc ka ab) ka = 1%N.
 Proof.
   repeat split; reflexivity.
 Qed.
@@ -328,15 +349,16 @@ Proof.
   repeat split; reflexivity.
 Qed.
 
-(** A find costs 56 steps here, within the bound [(3 * c_map + 19) * (log2 n + 1)] with
-    [c_map = 12] and [n = 4] elements. *)
-Example find_time : U.T_find kd abcd = 56%N.
+(** A find costs 78 steps here, within the bound [(3 * c_map + 2 * c_loopN + 24) * (log2 n + 1)]
+    with [c_map = 12], [c_loopN = 8] and [n = 4] elements. *)
+Example find_time : U.T_find kd abcd = 78%N.
 Proof.
   vm_compute. reflexivity.
 Qed.
 
 Example find_within_bound :
-  (U.T_find kd abcd <= (3 * SmallMap.c_map + 19) * (N.of_nat (Nat.log2 4) + 1))%N.
+  (U.T_find kd abcd <=
+    (3 * SmallMap.c_map + 2 * c_loopN + 24) * (N.log2 4 + 1))%N.
 Proof.
   vm_compute. discriminate.
 Qed.

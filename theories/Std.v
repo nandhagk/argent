@@ -10,7 +10,7 @@
       invariant on the accumulator.
     - The functions that client code calls most are registered with their bounds: [Bool.eqb],
       [Nat.max], [Nat.sub], [Nat.ltb], [Nat.pow], [Nat.pred], [Nat.iter], [nat_rect], [Pos.size],
-      [Pos.of_succ_nat], [Pos.max], [N.mul], [N.size], [N.of_nat], [Z.lnot], [Z.log2],
+      [Pos.of_succ_nat], [Pos.max], [N.mul], [N.max], [N.size], [N.of_nat], [Z.lnot], [Z.log2],
       [flat_map], [find], [concat] and [nth].
     - A time function lives in a module with the same last name as the module of its constant,
       because [TimeFun] looks for it there: [Datatypes.T_length], [List.T_rev], [Nat.T_add],
@@ -18,7 +18,8 @@
     - A bound on [T_g] is named [T_g_le] and sits next to [T_g], so [time_pose] and
       [time_step] use it without registration.
     - Bounds are in the size of the arguments: the length of a list, or the bit length of a
-      number ([Pos.size_nat], [N.size_nat], [Z.size_nat]).
+      number ([Pos.size_nat], [N.size_nat], [Z.size_nat]).  These sizes are the reference for
+      cost statements and proofs.  Code does not compute them, because they count in unary.
     - Times and bounds have type [N].  A size has type [nat] and enters a bound as [N.of_nat]
       of the size.  [N_scope] is open, and statements about sizes alone are marked [%nat].
     - No native numbers: [nat] arithmetic is unary, and each recursive call of binary
@@ -820,6 +821,11 @@ Proof.
   time_step.
 Qed.
 
+Lemma T_ltb_le (n m : N) : T_ltb n m <= N.of_nat (N.size_nat n) + 3.
+Proof.
+  time_step.
+Qed.
+
 Lemma T_div2_le (n : N) : T_div2 n <= 1.
 Proof.
   destruct n as [| [p | p |]]; time_step.
@@ -919,7 +925,19 @@ Qed.
 
 (** * Registered functions of the standard library *)
 
-TimeFun N.mul N.size N.of_nat.
+(** The bit length of a number is at most the number. *)
+Lemma size_nat_le (n : N) : N.of_nat (N.size_nat n) <= n.
+Proof.
+  destruct n as [| p]; cbn [N.size_nat]; [lia |].
+  pose proof (Pos.size_nat_le_to_nat p). rewrite <- positive_nat_N. lia.
+Qed.
+
+TimeFun N.mul N.size N.of_nat N.max.
+
+Lemma T_max_le (n m : N) : T_max n m <= N.of_nat (N.size_nat n) + 3.
+Proof.
+  pose proof (T_compare_le n m). time_unfold T_max. lia.
+Qed.
 
 Lemma T_mul_le (n m : N) :
   T_mul n m <=

@@ -11,12 +11,13 @@
 
     For example, [make x u] keeps [wf u], and [find x u] keeps [repr u z] for every key [z].
 
-    Builds on: Time Tactics Loop UnionFindCode *)
+    Builds on: Time Tactics Loop LoopN UnionFindCode *)
 
 From Stdlib Require Import List PArith NArith Arith Lia.
-From Argent Require Import Time Tactics Loop.
+From Argent Require Import Time Tactics Loop LoopN.
 From Argent.Examples Require Import UnionFindCode.
 Import List.ListNotations.
+Local Open Scope N_scope.
 
 (** * The functional laws
 
@@ -30,16 +31,16 @@ Module UnionFind (M : MAP).
   Definition par (u : t) (x : M.key) : M.key := parent_of (parent u) x.
 
   (** The rank of [x]. *)
-  Definition rk (u : t) (x : M.key) : nat := rank_of (rank u) x.
+  Definition rk (u : t) (x : M.key) : N := rank_of (rank u) x.
 
   (** The representative of [x]. It follows [top u] links, which end at a root. *)
-  Definition repr (u : t) (x : M.key) : M.key := Nat.iter (top u) (par u) x.
+  Definition repr (u : t) (x : M.key) : M.key := Nat.iter (N.to_nat (top u)) (par u) x.
 
   (** The number of members of [l] that [f] maps to [r]. *)
   Fixpoint count (f : M.key -> M.key) (r : M.key) (l : list M.key) : nat :=
     match l with
-    | [] => 0
-    | x :: l1 => (if M.eqb (f x) r then 1 else 0) + count f r l1
+    | [] => 0%nat
+    | x :: l1 => ((if M.eqb (f x) r then 1 else 0) + count f r l1)%nat
     end.
 
   (** The number of elements whose representative is [r]. *)
@@ -58,8 +59,8 @@ Module UnionFind (M : MAP).
       elems_rank : forall x, In x (elems u) <-> M.get x (rank u) <> None;
       parent_in : forall x y, M.get x (parent u) = Some y -> In x (elems u) /\ In y (elems u);
       size_rank : forall r, In r (elems u) -> M.get r (parent u) = None ->
-        2 ^ rk u r <= cls u r;
-      top_log : top u <= Nat.log2 (length (elems u)) }.
+        2 ^ rk u r <= N.of_nat (cls u r);
+      top_log : top u <= N.log2 (N.of_nat (length (elems u))) }.
 
   (** * Keys *)
 
@@ -111,8 +112,9 @@ Module UnionFind (M : MAP).
   Qed.
 
   (** After [d] steps from [x], either the walk has met a root, or the rank has grown by [d]. *)
-  Lemma rank_chain u x : ranked u -> forall d,
-    M.get (Nat.iter d (par u) x) (parent u) = None \/ rk u x + d <= rk u (Nat.iter d (par u) x).
+  Lemma rank_chain u x : ranked u -> forall d : nat,
+    M.get (Nat.iter d (par u) x) (parent u) = None \/
+    rk u x + N.of_nat d <= rk u (Nat.iter d (par u) x).
   Proof.
     intros Hr d. induction d as [| d IH]; [right; cbn; lia |].
     rewrite Nat.iter_succ. destruct (M.get (Nat.iter d (par u) x) (parent u)) as [z |] eqn:Hy.
@@ -126,8 +128,10 @@ Module UnionFind (M : MAP).
   Lemma repr_root u x : ranked u -> M.get (repr u x) (parent u) = None.
   Proof.
     intros Hr. unfold repr.
-    destruct (rank_chain u x Hr (top u)) as [Hroot | Hgrow]; [exact Hroot |].
-    destruct (M.get (Nat.iter (top u) (par u) x) (parent u)) as [z |] eqn:Hy; [| reflexivity].
+    destruct (rank_chain u x Hr (N.to_nat (top u))) as [Hroot | Hgrow]; [exact Hroot |].
+    rewrite N2Nat.id in Hgrow.
+    destruct (M.get (Nat.iter (N.to_nat (top u)) (par u) x) (parent u)) as [z |] eqn:Hy;
+      [| reflexivity].
     pose proof (rank_up u Hr _ z Hy) as Hup. pose proof (rank_top u Hr z) as Htop. lia.
   Qed.
 
@@ -168,7 +172,7 @@ Module UnionFind (M : MAP).
   (** The representative of an element is an element. *)
   Lemma repr_in u x : wf u -> In x (elems u) -> In (repr u x) (elems u).
   Proof.
-    intros Hwf Hin. unfold repr. induction (top u) as [| d IH]; [exact Hin |].
+    intros Hwf Hin. unfold repr. induction (N.to_nat (top u)) as [| d IH]; [exact Hin |].
     rewrite Nat.iter_succ. destruct (M.get (Nat.iter d (par u) x) (parent u)) as [y |] eqn:Hy.
     - rewrite (par_some u _ y Hy). exact (proj2 (parent_in u Hwf _ y Hy)).
     - rewrite (par_none u _ Hy). exact IH.
@@ -182,13 +186,13 @@ Module UnionFind (M : MAP).
     intros Hr Hlink Hfix z.
     assert (Hiter : forall d, f (Nat.iter d (par u) z) = f z).
     { induction d as [| d IH]; [reflexivity |]. rewrite Nat.iter_succ. rewrite Hlink. exact IH. }
-    rewrite <- (Hiter (top u)). symmetry. apply Hfix. exact (repr_root u z Hr).
+    rewrite <- (Hiter (N.to_nat (top u))). symmetry. apply Hfix. exact (repr_root u z Hr).
   Qed.
 
   (** * Counting a class *)
 
   (** A count is at most the length of the list. *)
-  Lemma count_le f r l : count f r l <= length l.
+  Lemma count_le f r l : (count f r l <= length l)%nat.
   Proof.
     induction l as [| x l IH]; cbn [count length]; [lia |].
     destruct (M.eqb (f x) r); lia.
@@ -203,7 +207,7 @@ Module UnionFind (M : MAP).
   Qed.
 
   (** A key in the list that [f] fixes counts at least once. *)
-  Lemma count_fixed f r l : In r l -> f r = r -> 1 <= count f r l.
+  Lemma count_fixed f r l : In r l -> f r = r -> (1 <= count f r l)%nat.
   Proof.
     induction l as [| x l IH]; [intros [] |]. intros [Hx | Hin] Hfix; cbn [count].
     - subst x. rewrite Hfix, eqb_refl. lia.
@@ -214,7 +218,7 @@ Module UnionFind (M : MAP).
       count of any other class alone. *)
   Lemma count_link f g lo w l :
     (forall x, In x l -> g x = if M.eqb (f x) lo then w else f x) -> w <> lo ->
-    count g w l = count f w l + count f lo l /\
+    count g w l = (count f w l + count f lo l)%nat /\
     (forall r, r <> w -> r <> lo -> count g r l = count f r l).
   Proof.
     intros Hg Hne. induction l as [| x l IH]; [split; [reflexivity | intros; reflexivity] |].
@@ -282,8 +286,8 @@ Module UnionFind (M : MAP).
         destruct Hin as [Hin | Hin]; [contradiction Hne; symmetry; exact Hin |].
         pose proof (size_rank u Hwf r Hin Hroot_r) as Hsize. unfold cls in Hsize. lia.
     - pose proof (top_log u Hwf) as Hlog.
-      pose proof (Nat.log2_le_mono (length (elems u)) (S (length (elems u)))
-                    (Nat.le_succ_diag_r _)) as Hmono.
+      assert (Hle : N.of_nat (length (elems u)) <= N.of_nat (S (length (elems u)))) by lia.
+      pose proof (N.log2_le_mono _ _ Hle) as Hmono.
       cbn [top elems add_elem length]. lia.
   Qed.
 
@@ -320,7 +324,7 @@ Module UnionFind (M : MAP).
       + subst a. rewrite get_shortcut_same in Hab. injection Hab as <-.
         pose proof (rank_up u Hr c y Hc) as Hup.
         pose proof (repr_par u c Hr) as Hpar. rewrite (par_some u c y Hc) in Hpar.
-        pose proof (rk_repr u y Hr) as Hy. rewrite Hpar in Hy. exact (Nat.lt_le_trans _ _ _ Hup Hy).
+        pose proof (rk_repr u y Hr) as Hy. rewrite Hpar in Hy. exact (N.lt_le_trans _ _ _ Hup Hy).
       + rewrite (get_shortcut_other u c _ a Hne) in Hab. exact (rank_up u Hr a b Hab).
     - intros a. exact (rank_top u Hr a).
   Qed.
@@ -367,6 +371,13 @@ Module UnionFind (M : MAP).
     destruct u. reflexivity.
   Qed.
 
+  (** The binary fuel [top u + 1] runs the loop as the unary fuel of the same value. *)
+  Lemma loopN_top {St R : Type} (u : t) (step : St -> St + R) (s : St) :
+    loopN step (N.succ (top u)) s = loop_fuel step (S (N.to_nat (top u))) s.
+  Proof.
+    rewrite <- loopN_fuel_eq, Nat2N.inj_succ, N2Nat.id. reflexivity.
+  Qed.
+
   (** The root loop stops at the root, which it reaches in [f] steps. *)
   Lemma loop_root u : ranked u -> forall f x,
     M.get (Nat.iter f (par u) x) (parent u) = None ->
@@ -384,7 +395,8 @@ Module UnionFind (M : MAP).
   (** [root] returns the representative. *)
   Lemma root_repr u x : ranked u -> root u x = repr u x.
   Proof.
-    intros Hr. unfold root. rewrite (loop_root u Hr (top u) x (repr_root u x Hr)). reflexivity.
+    intros Hr. unfold root.
+    rewrite loopN_top, (loop_root u Hr (N.to_nat (top u)) x (repr_root u x Hr)). reflexivity.
   Qed.
 
   (** [compress] keeps the forest well formed and every representative. *)
@@ -397,9 +409,10 @@ Module UnionFind (M : MAP).
       wf (reparent u p) /\ forall z, repr (reparent u p) z = repr u z).
     set (Inv := fun s : M.key * M.t M.key => P (snd s) /\ repr u (fst s) = r).
     assert (Hloop : P (compress r x u)).
-    { refine (loop_fuel_inv (compress_step r) Inv
+    { unfold compress. rewrite loopN_top.
+      refine (loop_fuel_inv (compress_step r) Inv
                 (fun o => P (match o with inl s => snd s | inr p => p end)) _ _ _
-                (S (top u)) (x, parent u) _).
+                (S (N.to_nat (top u))) (x, parent u) _).
       - intros [cur p] s1 [[Hv Hrepr] Hcur] Hstep. cbn [fst snd] in *.
         unfold compress_step in Hstep.
         destruct (M.get cur p) as [nxt |] eqn:Hg; [| discriminate]. injection Hstep as <-.
@@ -448,7 +461,7 @@ Module UnionFind (M : MAP).
       linked_rk_w : rk u w <= rk u1 w;
       linked_rk_lo : rk u lo < rk u1 w;
       linked_pow : 2 ^ rk u1 w <= 2 ^ rk u w + 2 ^ rk u lo;
-      linked_top : top u1 = Nat.max (top u) (rk u1 w) }.
+      linked_top : top u1 = N.max (top u) (rk u1 w) }.
 
   (** After a link, [lo] has the link [w]. *)
   Lemma get_linked_same u lo w u1 : linked u lo w u1 -> M.get lo (parent u1) = Some w.
@@ -486,7 +499,7 @@ Module UnionFind (M : MAP).
         pose proof (linked_rk_le u lo w u1 b Hl). lia.
     - intros a. rewrite (linked_top u lo w u1 Hl).
       destruct (eqb_cases a w) as [[-> _] | [Hne _]].
-      + apply Nat.le_max_r.
+      + apply N.le_max_r.
       + rewrite (linked_rk u lo w u1 Hl a Hne). pose proof (rank_top u Hr a). lia.
   Qed.
 
@@ -514,7 +527,8 @@ Module UnionFind (M : MAP).
 
   (** The class of [w] after the link holds the classes of [w] and [lo], so it has at least
       [2 ^ rank] elements. *)
-  Lemma linked_size_w u lo w u1 : wf u -> linked u lo w u1 -> 2 ^ rk u1 w <= cls u1 w.
+  Lemma linked_size_w u lo w u1 :
+    wf u -> linked u lo w u1 -> 2 ^ rk u1 w <= N.of_nat (cls u1 w).
   Proof.
     intros Hwf Hl. unfold cls. rewrite (linked_elems u lo w u1 Hl).
     destruct (count_link (repr u) (repr u1) lo w (elems u)
@@ -551,10 +565,11 @@ Module UnionFind (M : MAP).
     - rewrite (linked_top u lo w u1 Hl), Helems. pose proof (top_log u Hwf) as Hlog.
       pose proof (count_le (repr u1) w (elems u)) as Hle. unfold cls in Hsize_w.
       rewrite Helems in Hsize_w.
-      assert (Hpos : 0 < length (elems u)).
+      assert (Hpos : 0 < N.of_nat (length (elems u))).
       { destruct (elems u) as [| x l] eqn:Hel; [| cbn; lia].
         pose proof (w_in u lo w u1 Hl) as Hin. rewrite Hel in Hin. contradiction. }
-      pose proof (proj1 (Nat.log2_le_pow2 _ (rk u1 w) Hpos) (Nat.le_trans _ _ _ Hsize_w Hle)).
+      assert (Hpow : 2 ^ rk u1 w <= N.of_nat (length (elems u))) by lia.
+      pose proof (proj1 (N.log2_le_pow2 _ (rk u1 w) Hpos) Hpow).
       lia.
   Qed.
 
@@ -568,29 +583,29 @@ Module UnionFind (M : MAP).
     intros Hwf Hx Hy Hinx Hiny Hne. pose proof (wf_ranked u Hwf) as Hr.
     unfold link. cbv zeta.
     change (rank_of (rank u) x) with (rk u x). change (rank_of (rank u) y) with (rk u y).
-    destruct (Nat.ltb (rk u x) (rk u y)) eqn:Hlt.
-    - apply Nat.ltb_lt in Hlt. left. split; try assumption.
+    destruct ((rk u x <? rk u y)) eqn:Hlt.
+    - apply N.ltb_lt in Hlt. left. split; try assumption.
       + reflexivity.
       + reflexivity.
       + intros z. apply iff_refl.
       + intros z _. reflexivity.
-      + apply Nat.le_refl.
-      + apply Nat.le_add_r.
-      + symmetry. apply Nat.max_l. exact (rank_top u Hr y).
-    - destruct (Nat.ltb (rk u y) (rk u x)) eqn:Hgt.
-      + apply Nat.ltb_lt in Hgt. right. split; try (apply not_eq_sym; assumption); try assumption.
+      + apply N.le_refl.
+      + apply N.le_add_r.
+      + symmetry. apply N.max_l. exact (rank_top u Hr y).
+    - destruct ((rk u y <? rk u x)) eqn:Hgt.
+      + apply N.ltb_lt in Hgt. right. split; try (apply not_eq_sym; assumption); try assumption.
         * reflexivity.
         * reflexivity.
         * intros z. apply iff_refl.
         * intros z _. reflexivity.
-        * apply Nat.le_refl.
-        * apply Nat.le_add_r.
-        * symmetry. apply Nat.max_l. exact (rank_top u Hr x).
-      + apply Nat.ltb_ge in Hlt. apply Nat.ltb_ge in Hgt. right.
+        * apply N.le_refl.
+        * apply N.le_add_r.
+        * symmetry. apply N.max_l. exact (rank_top u Hr x).
+      + apply N.ltb_ge in Hlt. apply N.ltb_ge in Hgt. right.
         assert (Hxy : rk u y = rk u x) by lia.
-        assert (Hrk1 : forall z, rk (UF (M.set y x (parent u)) (M.set x (S (rk u x)) (rank u))
-                                       (Nat.max (top u) (S (rk u x))) (elems u)) z =
-                                 if M.eqb z x then S (rk u x) else rk u z).
+        assert (Hrk1 : forall z, rk (UF (M.set y x (parent u)) (M.set x (N.succ (rk u x)) (rank u))
+                                       (N.max (top u) (N.succ (rk u x))) (elems u)) z =
+                                 if M.eqb z x then N.succ (rk u x) else rk u z).
         { intros z. unfold rk at 1, rank_of. cbn [rank].
           destruct (eqb_cases z x) as [[-> _] | [Hzx Hb]].
           - rewrite M.get_set_same, eqb_refl. reflexivity.
@@ -605,7 +620,7 @@ Module UnionFind (M : MAP).
         * intros z Hz. rewrite Hrk1, (eqb_neq z x Hz). reflexivity.
         * rewrite Hrk1, eqb_refl. lia.
         * rewrite Hrk1, eqb_refl. lia.
-        * rewrite Hrk1, eqb_refl, Nat.pow_succ_r', Hxy. lia.
+        * rewrite Hrk1, eqb_refl, N.pow_succ_r', Hxy. lia.
         * rewrite Hrk1, eqb_refl. reflexivity.
   Qed.
 
@@ -763,7 +778,7 @@ Module UnionFind (M : MAP).
   Qed.
 
   (** Every rank is at most [log2] of the number of elements. *)
-  Theorem rank_log u x : wf u -> rk u x <= Nat.log2 (length (elems u)).
+  Theorem rank_log u x : wf u -> rk u x <= N.log2 (N.of_nat (length (elems u))).
   Proof.
     intros Hwf. pose proof (rank_top u (wf_ranked u Hwf) x). pose proof (top_log u Hwf). lia.
   Qed.

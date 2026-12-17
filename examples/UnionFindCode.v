@@ -3,18 +3,20 @@
     The data and the code of a union-find structure over a map.  The map has a signature in
     three layers.  [MAP_OPS] has the operations, [MAP] adds their laws, and [MAP_T] adds the time
     contracts.  [UnionFindCode] is the code, which assumes the operations only.  [find] walks to
-    the root with a fuel loop, then a second fuel loop points every key of the path at the root.
-    [union] links the root of lower rank under the other root.  The fuel is [top u + 1], where
-    [top u] bounds every rank.
+    the root with a binary-fuel loop ([loopN]), then a second one points every key of the path
+    at the root.  [union] links the root of lower rank under the other root.  Ranks, [top u] and
+    the fuel are binary numbers in [N].  The fuel is [top u + 1], where [top u] bounds every
+    rank.
 
     For example, [make x u] adds [x] as a class of its own, a root of rank 0, unless [x] is
     already an element.
 
-    Builds on: Time Tactics Loop *)
+    Builds on: Time Tactics Loop LoopN *)
 
 From Stdlib Require Import List NArith.
-From Argent Require Import Time Tactics Loop.
+From Argent Require Import Time Tactics Loop LoopN.
 Import List.ListNotations.
+Local Open Scope N_scope.
 
 (** * Maps
 
@@ -64,7 +66,7 @@ Module Type MAP_T := MAP <+ MAP_TIME.
     the rank of each element, [top] is an upper bound on every rank, and [elems] lists the
     elements. *)
 Record uf (K : Type) (Map : Type -> Type) : Type :=
-  UF { parent : Map K; rank : Map nat; top : nat; elems : list K }.
+  UF { parent : Map K; rank : Map N; top : N; elems : list K }.
 
 Arguments UF {K Map}.
 Arguments parent {K Map}.
@@ -89,7 +91,7 @@ Module UnionFindCode (M : MAP_OPS).
     end.
 
   (** The rank of [x] in [r], or 0 when [x] has none. *)
-  Definition rank_of (r : M.t nat) (x : M.key) : nat :=
+  Definition rank_of (r : M.t N) (x : M.key) : N :=
     match M.get x r with
     | Some k => k
     | None => 0
@@ -117,9 +119,10 @@ Module UnionFindCode (M : MAP_OPS).
     | None => inr x
     end.
 
-  (** The root of [x], found by a loop with fuel [top u + 1], one more than any rank. *)
+  (** The root of [x], found by a loop with the binary fuel [top u + 1], one more than any
+      rank. *)
   Definition root (u : t) (x : M.key) : M.key :=
-    match loop_fuel (root_step (parent u)) (S (top u)) x with
+    match loopN (root_step (parent u)) (N.succ (top u)) x with
     | inl y => y
     | inr y => y
     end.
@@ -138,7 +141,7 @@ Module UnionFindCode (M : MAP_OPS).
 
   (** The links after every element on the path from [x] is pointed at its root [r]. *)
   Definition compress (r x : M.key) (u : t) : M.t M.key :=
-    match loop_fuel (compress_step r) (S (top u)) (x, parent u) with
+    match loopN (compress_step r) (N.succ (top u)) (x, parent u) with
     | inl s => snd s
     | inr p => p
     end.
@@ -153,9 +156,9 @@ Module UnionFindCode (M : MAP_OPS).
   Definition link (x y : M.key) (u : t) : t :=
     let kx := rank_of (rank u) x in
     let ky := rank_of (rank u) y in
-    if Nat.ltb kx ky then reparent u (M.set x y (parent u))
-    else if Nat.ltb ky kx then reparent u (M.set y x (parent u))
-    else UF (M.set y x (parent u)) (M.set x (S kx) (rank u)) (Nat.max (top u) (S kx))
+    if kx <? ky then reparent u (M.set x y (parent u))
+    else if ky <? kx then reparent u (M.set y x (parent u))
+    else UF (M.set y x (parent u)) (M.set x (N.succ kx) (rank u)) (N.max (top u) (N.succ kx))
          (elems u).
 
   (** [union x y u] merges the classes of [x] and [y]. It does nothing when [x] or [y] is not an
