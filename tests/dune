@@ -1,4 +1,25 @@
 (rocq.theory
  (name Argent.Tests)
  (flags :standard -w +default)
+ (modules :standard \ TestsNoNat)
  (theories Stdlib elpi elpi_elpi Argent Argent.Examples))
+
+; The extraction of the loops and the union-find code, with nat mapped to a marker.
+
+(rocq.extraction
+ (prelude TestsNoNat)
+ (flags :standard -w +default)
+ (theories Stdlib elpi elpi_elpi Argent Argent.Examples)
+ (extracted_files nat_free.ml nat_free.mli))
+
+; Fails, and prints the offending lines, when the extracted code names the marker.
+
+(rule
+ (targets nat_free.ok)
+ (deps nat_free.ml)
+ (action
+  (progn
+   (with-accepted-exit-codes
+    1
+    (run grep -n Unary nat_free.ml))
+   (write-file nat_free.ok ""))))
