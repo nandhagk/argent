@@ -431,35 +431,35 @@ The bound of a loop comes from a potential `Phi` on states (`T_loop_le`, or `T_l
 - Each step that continues must make `Phi` drop by more than the step costs.
 - The step that stops must cost at most `Tstop`.
 - Then the loop from `s` costs at most `Phi s + Tstop + 1`, for every proof. For `loopN` the bound is `c_loopN * (Phi s + Tstop + size fuel + 1)`, where `c_loopN` pays for counting the fuel down and `size fuel` is its bit length.
-- A step that decrements a number costs its bit length, so the countdown from `n` has the potential `Phi k = (size n + 4) * k`, with `size n = N.of_nat (N.size_nat n)`. It drops by `size n + 4`, which pays for the step, at most `size n + 3`, and for its call.
+- A decrement costs the bit length of the number at worst, but a run of decrements costs a constant each on average. The zero bits of the counter pay for the carries (`loopN_pred_credit`). So the countdown from `n` has the potential `Phi k = 5 * k + zero bits of k`, which drops by at least one more than a step costs.
 
 ```coq
 Theorem T_countdown_le (n : N) :
-  T_countdown n <= (N.of_nat (N.size_nat n) + 4) * n + 3.
+  T_countdown n <= 5 * n + N.of_nat (N.size_nat n) + 3.
 Proof.
   rewrite T_countdown_unfold.
-  (* [T_loop_le] bounds the loop by [Phi n + Tstop + 1], with [Phi k = (size n + 4) * k] and
-     [Tstop = 1]. *)
+  (* [T_loop_le] bounds the loop by [Phi n + Tstop + 1], with [Phi k = 5 * k + zero bits of k]
+     and [Tstop = 1]. *)
   enough (Hloop : T_loop N.lt count_step T_count_step n (Acc_intro_generator 32 N.lt_wf_0 n)
-                  <= (N.of_nat (N.size_nat n) + 4) * n + 1 + 1) by lia.
-  apply (T_loop_le N.lt count_step T_count_step (fun k => k <= n)
-    (fun k => (N.of_nat (N.size_nat n) + 4) * k) 1).
-  - (* A step from a positive [k] continues with [k - 1]: it costs at most [size n + 3], and
-       the potential drops by [size n + 4]. *)
-    intros k s1 Hlt Hk Hstep. destruct k as [| p]; cbn in Hstep; [discriminate |].
-    injection Hstep as <-. split; [lia |].
-    pose proof (T_count_step_le n (N.pos p) Hk). nia.
+                  <= 5 * n + loopN_zero_bits n + 1 + 1).
+  { pose proof (loopN_zero_bits_le_size n). lia. }
+  apply (T_loop_le N.lt count_step T_count_step (fun _ => True)
+    (fun k => 5 * k + loopN_zero_bits k) 1).
+  - (* A step from a positive [k] continues with [k - 1]. *)
+    intros k s1 Hlt _ Hstep. destruct k as [| p]; cbn in Hstep; [discriminate |].
+    injection Hstep as <-. split; [exact I |].
+    pose proof (T_count_step_credit (N.pos p)) as Hcredit. cbn [N.pred] in *. lia.
   - (* The step at 0 stops, and costs 1. *)
     intros k r _ Hstep. destruct k as [| p]; [| cbn in Hstep; discriminate].
     time_unfold @T_count_step. lia.
-  - (* The invariant holds at the start. *)
-    lia.
+  - (* The invariant is [True]. *)
+    exact I.
 Qed.
 ```
 
 - `T_countdown_unfold`: `T_countdown` is one step for the call, plus the time function of `loop`.
-- `T_count_step_le` bounds one step by `size n + 3` for every `k <= n`.
-- The same file counts a list with `loopN`. `T_count_le` applies `T_loopN_le` with the invariant that the count and the rest of the list add up to the length.
+- `T_count_step_credit` says that a step plus the zero bits of `k - 1` cost at most the zero bits of `k` plus 4.
+- The same file counts a list with `loopN`. `T_count_le` applies `T_loopN_le` with the potential `5 * length rest + one bits of the count`, where the one bits pay for the carries of the increments of the count, and gets `c_loopN * (5 * length l + size fuel + 2) + 1`.
 
 ## 10. Well-founded recursion
 
@@ -487,12 +487,11 @@ Definition log2 (x : N) : N :=
 - `Wf.T_Fix_le` in `Argent.Std` bounds the recursion with a potential, like the loop lemmas.
 - Its premise: each step, plus 1 for its own call, costs at most `Phi x` (`T_F x rec T_rec + 1 <= Phi x`), assuming that each recursive call on `y` costs at most `Phi y + 1`.
 - Its conclusion: `T_Fix … x <= Phi x + 1`.
-- The step adds one to the result of its recursive call, and that addition costs the bit length of the result. So the cost of the step depends on a result, and `Wf.T_Fix_post_le` also takes a predicate on results. Here the predicate says that the result is at most `size x`, which the step keeps.
-- For `log2`, `Phi x = (size x + 4) * size x + 2`, with `size x = N.of_nat (N.size_nat x)`.
+- The step adds one to the result of its recursive call, and that addition costs the trailing one bits of the result. So the cost of the step depends on a result, and `Wf.T_Fix_post_le` also takes a predicate on results. Here the predicate says that the result is the bit length less one, which the step keeps.
+- The results grow by one per level, so the one bits of the results pay for the carries (`N.succ_credit`). For `log2`, `Phi x = 6 * s + (s - ones) + 2`, where `s` is the bit length of `x` and `ones` counts the one bits of `s - 1`.
 
 ```coq
-Theorem T_log2_le (x : N) :
-  T_log2 x <= (N.of_nat (N.size_nat x) + 4) * N.of_nat (N.size_nat x) + 4.
+Theorem T_log2_le (x : N) : T_log2 x <= 7 * N.of_nat (N.size_nat x) + 4.
 ```
 
 `Program Fixpoint` and `Function` build their recursion differently, and `TimeFun` rejects them with `E_WF`. Write such functions with `Fix`, `loop` or `loopN`.

@@ -967,6 +967,52 @@ Proof.
   destruct n as [| n]; time_unfold T_of_nat; [lia |].
   pose proof (Pos.T_of_succ_nat_le n). rewrite Nat2N.inj_succ in *. nia.
 Qed.
+
+(** * Amortised increments
+
+    The cost of [N.succ] is the number of trailing one bits plus one, so a run of increments
+    costs a constant each in total.  The number of one bits pays for the carries. *)
+
+(** The number of one bits of a positive number. *)
+Fixpoint popcount_pos (p : positive) : N :=
+  match p with
+  | xI q => 1 + popcount_pos q
+  | xO q => popcount_pos q
+  | xH => 1
+  end.
+
+(** The number of one bits of a binary number. *)
+Definition popcount (n : N) : N :=
+  match n with
+  | N0 => 0
+  | N.pos p => popcount_pos p
+  end.
+
+Lemma popcount_pos_le_size (p : positive) : popcount_pos p <= N.of_nat (Pos.size_nat p).
+Proof.
+  induction p as [p IH | p IH |]; cbn [popcount_pos Pos.size_nat]; rewrite ?Nat2N.inj_succ; lia.
+Qed.
+
+(** The one bits are at most the bit length. *)
+Lemma popcount_le_size (n : N) : popcount n <= N.of_nat (N.size_nat n).
+Proof.
+  destruct n as [| p]; cbn [popcount N.size_nat]; [lia |]. apply popcount_pos_le_size.
+Qed.
+
+Lemma succ_credit_pos (p : positive) :
+  Pos.T_succ p + popcount_pos (Pos.succ p) <= popcount_pos p + 2.
+Proof.
+  induction p as [p IH | p IH |]; time_unfold Pos.T_succ; cbn [Pos.succ popcount_pos] in *; lia.
+Qed.
+
+(** The cost of an increment plus the one bits after it is at most the one bits before it plus 3. *)
+Lemma succ_credit (n : N) : T_succ n + popcount (N.succ n) <= popcount n + 3.
+Proof.
+  destruct n as [| p].
+  { pose proof (T_succ_le N0). cbn [N.succ popcount popcount_pos N.size_nat] in *. lia. }
+  time_unfold T_succ; cbn [N.succ popcount].
+  pose proof (succ_credit_pos p). lia.
+Qed.
 End N.
 
 (** * Binary integers *)

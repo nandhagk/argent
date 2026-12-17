@@ -465,6 +465,7 @@ In `Argent.Loop` and `Argent.LoopN`.
 - `T_loopN_le`: the loop from `s` costs at most `c_loopN * (Phi s + Tstop + N.of_nat (N.size_nat fuel) + 1)`, under the premises of `T_loop_le`.
 - `T_loopN_amort`: the same with a potential that may rise, paid from the zero bits of the fuel.
 - `T_loopN_inv_le step T_step Inv c`: if each continuing step keeps `Inv` and each step from a state with `Inv` costs at most `c`, then `T_loopN step T_step fuel s <= (c + c_loopN) * fuel + N.of_nat (N.size_nat fuel) + 3`.
+- `N.succ_credit` and `loopN_pred_credit`: the cost of an increment or a decrement, plus the one bits (`N.popcount`) or the zero bits (`loopN_zero_bits`) after it, is at most those before it plus a constant. A run of them costs a constant each.
 - `loopN_done`: a potential that drops at every continuing step finishes the loop when the fuel exceeds it.
 - `T_loop_le` and `T_loop_fuel_le`: if each step that continues keeps `Inv` and satisfies `T_step s + Phi s1 < Phi s`, and each step that stops costs at most `Tstop`, then the loop from `s` costs at most `Phi s + Tstop + 1`.
 - The potential must drop by more than the step costs, because each iteration also costs one call.

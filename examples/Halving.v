@@ -6,15 +6,16 @@
     - [Wf.T_Fix_le] bounds a [Fix] with a potential [Phi].  If each step, plus 1 for its own
       call, costs at most [Phi x] when every recursive call on [y] costs at most [Phi y + 1],
       the whole recursion from [x] costs at most [Phi x + 1].
-    - [log2] makes one recursive call and adds one to its result, a binary number.  The
-      addition costs the bit length of the result, so the time is quadratic in the bit length of
-      the argument ([T_log2_le]).  [Wf.T_Fix_post_le] bounds such a [Fix]: it also takes a
-      predicate on results that every step keeps, here "at most the bit length".
+    - [log2] makes one recursive call and adds one to its result, a binary number.  A single
+      addition costs the bit length of the result, but the results are 0, 1, 2, ... so the one
+      bits of the results pay for the carries, and the time is linear in the bit length of the
+      argument ([T_log2_le]).  [Wf.T_Fix_post_le] bounds such a [Fix]: it also takes a predicate
+      on results that every step keeps, here "the result is the bit length less one".
     - [halves] makes two recursive calls and no arithmetic on results, so its time is linear in
       the value of its argument ([T_halves_le]).
 
     For example, [log2 1000] is 9, and its time is at most
-    [(size + 4) * size + 4 = 144] steps, where [size = N.size_nat 1000 = 10].
+    [7 * size + 4 = 74] steps, where [size = N.size_nat 1000 = 10].
 
     Builds on: Time Tactics Std *)
 
@@ -65,35 +66,58 @@ Proof.
 Qed.
 
 
-(** [log2] takes at most [size + 4] steps per bit of its argument, plus 4, where [size] is the bit
-    length of the argument.  The bit length enters twice because a call adds one to the result of
-    the recursive call, and the result is at most [size]; the addition costs its bit length. *)
-Theorem T_log2_le (x : N) :
-  T_log2 x <= (N.of_nat (N.size_nat x) + 4) * N.of_nat (N.size_nat x) + 4.
+(** [log2 x] is the bit length of [x], less one, for positive [x]. *)
+Definition log2_result (x : N) : N := N.pred (N.of_nat (N.size_nat x)).
+
+(** The potential of [log2].  With [s] the bit length of [x], it is [6 * s + (s - ones) + 2],
+    where [ones] counts the one bits of the result [s - 1].  The result grows by one at each
+    level, and the one bits of the results pay for the carries of those increments. *)
+Definition log2_phi (x : N) : N :=
+  let s := N.of_nat (N.size_nat x) in
+  6 * s + (s - N.popcount (N.pred s)) + 2.
+
+(** [log2] takes at most [7 * size + 4] steps, where [size] is the bit length of the argument.
+    A level costs the call of the step (1), the halving (1), the call of the recursive closure
+    (1) and the strict step of the bound (1), which make 4, and the increment of the result
+    costs 3 more than the one bits that it changes ([N.succ_credit]).  The potential carries
+    these 7 per level, with 6 in [6 * s] and 1 in [s - ones].  The results, [0, 1, ..., size - 1],
+    are known exactly, so [Wf.T_Fix_post_le] takes the predicate that the result is
+    [log2_result]. *)
+Theorem T_log2_le (x : N) : T_log2 x <= 7 * N.of_nat (N.size_nat x) + 4.
 Proof.
   time_unfold @T_log2.
-  (* [Wf.T_Fix_post_le] bounds the recursion by [Phi x + 1], with [Phi x = (size x + 4) * size x
-     + 2], for results that stay at most [size x]. *)
   enough (Hfix : Wf.T_Fix (Acc_intro_generator 64 N.lt_wf_0) (fun _ => N) log2_step
-    (fun x rec T_rec => T_log2_step x rec T_rec) x <=
-    (N.of_nat (N.size_nat x) + 4) * N.of_nat (N.size_nat x) + 2 + 1) by lia.
-  refine (proj2 (Wf.T_Fix_post_le (fun _ => N) _
-    (fun y r => r <= N.of_nat (N.size_nat y)) _ _
-    (fun y => (N.of_nat (N.size_nat y) + 4) * N.of_nat (N.size_nat y) + 2) _ x)).
+    (fun x rec T_rec => T_log2_step x rec T_rec) x <= log2_phi x + 1).
+  { pose proof (N.popcount_le_size (N.pred (N.of_nat (N.size_nat x)))).
+    unfold log2_phi in Hfix. lia. }
+  refine (proj2 (Wf.T_Fix_post_le (fun _ => N) _ (fun y r => r = log2_result y) _ _
+    log2_phi _ x)).
   intros y rec T_rec Hpost Hrec. time_unfold T_log2_step.
   destruct y as [| q].
   - (* At 0 the step stops at once. *)
-    cbn [log2_step N.size_nat]. split; lia.
+    cbn [log2_step]. unfold log2_result, log2_phi.
+    cbn [N.size_nat N.of_nat N.popcount N.pred]. split; lia.
   - (* At [N.pos q], the step halves its argument and calls [rec] on the half, unless
-       [q = 1].  The half has one bit fewer, and the result of the call is at most the bits of
-       the half. *)
+       [q = 1].  The half has one bit fewer, and the result of the call is its bit length less
+       one, so the step adds one to it. *)
     pose proof (Hrec (N.div2 (N.pos q)) (div2_lt (N.pos q) q eq_refl)) as Hhalf.
     pose proof (Hpost (N.div2 (N.pos q)) (div2_lt (N.pos q) q eq_refl)) as Hbits.
     pose proof (N.T_div2_le (N.pos q)) as Hdiv2.
-    pose proof (N.T_succ_le (rec (N.div2 (N.pos q)) (div2_lt (N.pos q) q eq_refl))) as Hsucc.
-    pose proof (N.size_nat_le (rec (N.div2 (N.pos q)) (div2_lt (N.pos q) q eq_refl))) as Hsize.
-    destruct q as [q | q |]; cbn [log2_step N.div2 N.size_nat Pos.size_nat] in *;
-      rewrite ?Nat2N.inj_succ in *; split; nia.
+    destruct q as [q | q |].
+    all: cbn [log2_step log2_result N.div2 N.size_nat Pos.size_nat] in *;
+      unfold log2_result, log2_phi in *; cbn [N.div2 N.size_nat Pos.size_nat] in *;
+      rewrite ?Nat2N.inj_succ in *.
+    1,2: (pose proof (Pos.size_nat_pos q) as Hpos;
+      rewrite Hbits;
+      pose proof (N.succ_credit (N.pred (N.of_nat (Pos.size_nat q)))) as Hcredit;
+      rewrite (N.succ_pred (N.of_nat (Pos.size_nat q)) ltac:(lia)) in Hcredit;
+      rewrite ?N.pred_succ;
+      pose proof (N.popcount_le_size (N.pred (N.of_nat (Pos.size_nat q)))) as Hp1;
+      pose proof (N.popcount_le_size (N.of_nat (Pos.size_nat q))) as Hp2;
+      pose proof (N.size_nat_le (N.of_nat (Pos.size_nat q))) as Hs;
+      pose proof (N.size_nat_le (N.pred (N.of_nat (Pos.size_nat q)))) as Hs1;
+      split; lia).
+    rewrite N.pred_succ. cbn [N.of_nat N.popcount]. split; lia.
 Qed.
 
 (** * Two recursive calls *)
