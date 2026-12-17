@@ -77,12 +77,12 @@ fix T_map (A B : Type) (f : A -> B) (T_f : A -> N) (l : list A) {struct l} : N :
        end)%N
 ```
 
-A caller of `map` builds the companion from its argument. For the closure `fun m => (n + m)%nat`, the companion is 1 for the call of the closure, plus the cost of its body:
+A caller of `map` builds the companion from its argument. For the closure `fun m => n + m`, the companion is 1 for the call of the closure, plus the cost of its body:
 
 ```text
 T_add_to_all =
-fun (n : nat) (l : list nat) =>
-(1 + T_map (fun m : nat => (n + m)%nat) (fun H : nat => 1 + Nat.T_add n H) l)%N
+fun (n : N) (l : list N) =>
+(1 + T_map (fun m : N => (n + m)%N) (fun H : N => 1 + N.T_add n H) l)%N
 ```
 
 Notation for the rules below:
@@ -191,6 +191,7 @@ The rule for a `match` applied to proofs covers convoy matches, such as the one 
 | The complexity bounds and their notation | `theories/Complexity.v` |
 | The potential method for sequences of operations [12] | `theories/Amortised.v` |
 | The loop combinators and their potential lemmas | `theories/Loop.v` |
+| The binary-fuel loop and its bounds | `theories/LoopN.v` |
 | Derivation, rejections, functors, tactics, the bounds of `Std`, the notation, well-founded recursion, large inputs, assumptions and extraction | `tests/Tests*.v`, one file per topic |
 
 Choices inside the library:
@@ -215,7 +216,8 @@ Choices inside the library:
 
 - Preconditions stay predicates. A subset type, or a record of well-formed inputs, would change every proof that takes a bound apart. `bigO_subset` gives the bound on the subset type `{x | P x}`.
 - The upper bound is written with the italic `𝑂` (U+1D442). With the ASCII letter, the lexer reads `O(` as one token, and `S O(* ... *)`, the constructor `O` of `nat` followed by a comment, no longer parses.
-- `loop` recurses structurally on an accessibility proof, and `loop_fuel` takes `nat` fuel. An entry point builds the accessibility proof with `Acc_intro_generator`, so the loop runs under `vm_compute`.
+- `loop` recurses structurally on an accessibility proof, and `loopN` takes binary fuel in `N`. Code uses these two. `loop_fuel` takes `nat` fuel and is the reference for specifications and proofs, and `loopN_fuel_eq` equates the two. An entry point builds the accessibility proof with `Acc_intro_generator`, so the loop runs under `vm_compute`.
+- Extracted code never computes with `nat`. The test `tests/TestsNoNat.v` extracts the loops and the union-find code with `nat` mapped to a marker, and a dune rule fails when the marker appears.
 
 ## 4. Meta-theory
 
@@ -283,7 +285,7 @@ Argent ships no lint.
 ## 6. Limits
 
 - Well-founded recursion works through `Fix`, `Fix_F`, `Acc_rect` and `well_founded_induction_type`, for a result type that is not a function.
-  - `Program Fixpoint` and `Function` are rejected. Rewrite such definitions with `Fix`, `loop` or `loop_fuel`.
+  - `Program Fixpoint` and `Function` are rejected. Rewrite such definitions with `Fix`, `loop` or `loopN`.
   - Equations is untested.
   - The potential lemmas of the recursors quantify over every recursive-call function, so they don't bound a step whose cost depends on the results of its recursive calls.
 - Closures can't be stored in data. Records of functions become functor parameters, and continuations stored in data must be defunctionalised [11].

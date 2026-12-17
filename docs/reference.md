@@ -455,10 +455,17 @@ In `Argent.Amortised`. Write the operations as one function `step : op -> S -> S
 
 ### Loops
 
-In `Argent.Loop`.
+In `Argent.Loop` and `Argent.LoopN`.
 
+- Code uses `loop` and `loopN`. `loop_fuel` and the `size_nat` functions of `Argent.Std` are the reference for specifications and proofs, because they count in unary.
 - `loop lt step s H` runs `step` until it returns a result, recursing on the accessibility proof `H`.
-- `loop_fuel step fuel s` runs it at most `fuel` times.
+- `loopN step fuel s` runs it at most `fuel` times, with `fuel : N`. Its time function pays for the decrement of the fuel.
+- `loop_fuel step fuel s` runs it at most `fuel` times, with `fuel : nat`.
+- `loopN_fuel_eq step n s`: `loopN step (N.of_nat n) s = loop_fuel step n s`, so a proof about `loop_fuel` carries over.
+- `T_loopN_le`: the loop from `s` costs at most `c_loopN * (Phi s + Tstop + N.of_nat (N.size_nat fuel) + 1)`, under the premises of `T_loop_le`.
+- `T_loopN_amort`: the same with a potential that may rise, paid from the zero bits of the fuel.
+- `T_loopN_inv_le step T_step Inv c`: if each continuing step keeps `Inv` and each step from a state with `Inv` costs at most `c`, then `T_loopN step T_step fuel s <= (c + c_loopN) * fuel + N.of_nat (N.size_nat fuel) + 3`.
+- `loopN_done`: a potential that drops at every continuing step finishes the loop when the fuel exceeds it.
 - `T_loop_le` and `T_loop_fuel_le`: if each step that continues keeps `Inv` and satisfies `T_step s + Phi s1 < Phi s`, and each step that stops costs at most `Tstop`, then the loop from `s` costs at most `Phi s + Tstop + 1`.
 - The potential must drop by more than the step costs, because each iteration also costs one call.
 - The bounds hold for every proof and every amount of fuel.
@@ -474,6 +481,7 @@ In `Argent.Std`, module `Wf`.
 - The companion `T_F` of the functional `F` takes the companion `T_rec` of its recursive-call argument.
 - Each recursive call costs `1 + T_Fix_F … y _`. The 1 is the call of the closure that `Fix_F` passes to `F`.
 - `Wf.T_Fix_le`: `T_Fix Rwf P F T_F x <= Phi x + 1` when every step satisfies `T_F x rec T_rec + 1 <= Phi x`, for every `rec` and every `T_rec` with `T_rec y h <= Phi y + 1`.
+- `Wf.T_Fix_post_le` and `Wf.T_Fix_F_post_le`: the same with a predicate `Post x r` on results. A step may assume `Post` for the results of its recursive calls, and must prove it for its own result. Use them when a step does arithmetic on a result, whose cost depends on its value.
 - `Wf.T_Fix_F_le`, `Wf.T_Acc_rect_le` and `Wf.T_well_founded_induction_type_le`: the same for the other recursors.
 - Example: `examples/Halving.v`.
 
@@ -494,7 +502,7 @@ Computing with `Fix`:
 | `E_NO_TIME` | A called function has no time function, including a closure taken out of data. | Run `TimeFun` on the callee first, or declare its cost with `TimePrim`. Inside a functor, see [Limits](#limits). |
 | `E_OVERAPP` | A call has more arguments than the callee's type has binders, for example a call of the result of a polymorphic function. | Don't call a function that a polymorphic function returned. In `@poly_id (nat -> nat) S n`, call `S n` directly. |
 | `E_MATCH_FN` | A `match` returns a function. | Eta-expand the match: move the arguments into each branch. |
-| `E_WF` | The definition recurses through a recursor without a time function, such as the `Fix_sub` of `Program Fixpoint` or the termination term of `Function`, or its result type is a function. | Use `Fix`, `loop` or `loop_fuel`. |
+| `E_WF` | The definition recurses through a recursor without a time function, such as the `Fix_sub` of `Program Fixpoint` or the termination term of `Function`, or its result type is a function. | Use `Fix`, `loop` or `loopN`. |
 | `E_OPAQUE` | The constant, or a callee, is opaque or has no body. | End it with `Defined` in place of `Qed`, or declare its cost with `TimePrim`. |
 | `E_SECTION` | The definition uses a section variable. | Run `TimeFun` after the section closes, or make the variable a functor parameter. |
 | `E_TERM` | The term has a form that the translation doesn't support, such as a `let` in a function argument: `map (let g := S in g) l`. | Move the `let` out of the call: `let g := S in map g l` is accepted. A definition with `cofix` fails before translation, with no code. |

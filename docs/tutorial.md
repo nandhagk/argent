@@ -238,43 +238,37 @@ Companions never appear in programs. At each call of `map`, `TimeFun` derives th
 - A named function `g` gets its time function `T_g`.
 
 ```coq
-Definition add_to_all (n : nat) (l : list nat) : list nat := map (fun m => (n + m)%nat) l.
+Definition add_to_all (n : N) (l : list N) : list N := map (fun m => n + m) l.
 ```
 
 What `TimeFun add_to_all` derives, stated in the example file as a lemma proved by `reflexivity`:
 
 ```coq
-Lemma T_add_to_all_eq (n : nat) (l : list nat) :
-  T_add_to_all n l = 1 + T_map (fun m => (n + m)%nat) (fun m => 1 + Nat.T_add n m) l.
+Lemma T_add_to_all_eq (n : N) (l : list N) :
+  T_add_to_all n l = 1 + T_map (fun m => n + m) (fun m => 1 + N.T_add n m) l.
 ```
 
-- Addition on `nat` recurses on its first argument, so `Nat.T_add n m <= n + 1` (`Nat.T_add_le` in `Argent.Std`).
-- To bound `T_add_to_all`: bound one call of the closure, then apply `T_map_le`.
+- Binary addition costs the bit lengths of its arguments, `N.T_add n m <= size n + size m + 1` (`N.T_add_le` in `Argent.Std`), so a call of the closure costs more for a longer element.
+- To bound `T_add_to_all`, bound the bit length of every element by `s`, then bound `T_map` by induction on the list.
 
 ```coq
-Theorem T_add_to_all_le (n : nat) (l : list nat) :
-  T_add_to_all n l <= (N.of_nat n + 3) * N.of_nat (length l) + 2.
+Theorem T_add_to_all_le (n : N) (l : list N) (s : N) :
+  (forall m, List.In m l -> N.of_nat (N.size_nat m) <= s) ->
+  T_add_to_all n l <= (N.of_nat (N.size_nat n) + s + 3) * N.of_nat (length l) + 2.
 Proof.
-  rewrite T_add_to_all_eq.
-  assert (Hcall : forall m, 1 + Nat.T_add n m <= N.of_nat n + 2).
-  { intros m. pose proof (Nat.T_add_le n m). lia. }
-  pose proof (T_map_le (fun m => (n + m)%nat) (fun m => 1 + Nat.T_add n m) (N.of_nat n + 2) l
-    Hcall) as Hmap.
-  lia.
+  intros Hbits. rewrite T_add_to_all_eq.
+  enough (Hmap : T_map (fun m => n + m) (fun m => 1 + N.T_add n m) l <=
+            (N.of_nat (N.size_nat n) + s + 3) * N.of_nat (length l) + 1) by lia.
+  induction l as [| x r IH].
+  - rewrite T_map_nil. cbn [length]. lia.
+  - rewrite T_map_cons. pose proof (N.T_add_le n x) as Hadd.
+    pose proof (Hbits x (or_introl eq_refl)) as Hx.
+    pose proof (IH (fun m Hm => Hbits m (or_intror Hm))) as Hrest.
+    cbn [length]. rewrite Nat2N.inj_succ. nia.
 Qed.
 ```
 
-`time_bound` does the unfolding, the call of `T_map_le` and the arithmetic in one step. It reads the constant `k` of `T_map_le` from the hypothesis about one call. The proof of `T_add_to_all_le` above becomes:
-
-```coq
-Theorem T_add_to_all_le (n : nat) (l : list nat) :
-  T_add_to_all n l <= (N.of_nat n + 3) * N.of_nat (length l) + 2.
-Proof.
-  assert (Hcall : forall m, 1 + Nat.T_add n m <= N.of_nat n + 2).
-  { intros m. pose proof (Nat.T_add_le n m). lia. }
-  time_bound.
-Qed.
-```
+When every call costs at most one constant `k`, `time_bound` does the unfolding, the call of `T_map_le` and the arithmetic in one step. It reads `k` from a hypothesis about one call, as `tests/TestsBound.v` shows.
 
 - `time_bound` fails when `lia` can't close the goal, leaves the goal as it was, and lists the bounds it added.
 - `time_bound nia` runs `nia` as a last resort, and `time_bound [k]` unfolds the constant `k` in the goal and the hypotheses.
@@ -395,12 +389,13 @@ The bound holds along one sequence, where each operation works on the queue that
 
 - An implementation (`TrieMap`) runs `TimeFun get set`. That defines `T_get` and `T_set`, the names the signature expects. It then proves the contracts for its own `c_map`.
 - A client functor (`SumValues`) runs `TimeFun` on its own functions. A call of `M.get` is charged with `M.T_get`, so the client's bound can use only the contract.
-- In `SumValues`, `sum_values ks m` adds the values that `m` holds at the keys `ks`, and `key_work ks` is the total bit length of the encoded keys, each plus one.
+- In `SumValues`, `sum_values ks m` adds the values, binary numbers, that `m` holds at the keys `ks`, and `key_work ks` is the total bit length of the encoded keys, each plus one.
+- Each addition costs the bit lengths of its two arguments, which are at most the sum, so the bound has a factor in the bit length of the sum.
 
 ```coq
-  Theorem T_sum_values_le (ks : list M.K.t) (m : M.t nat) :
+  Theorem T_sum_values_le (ks : list M.K.t) (m : M.t N) :
     (T_sum_values ks m <=
-     (M.c_map + 2) * N.of_nat (key_work ks) + N.of_nat (sum_values ks m) + 1)%N.
+     (M.c_map + 2 * N.of_nat (N.size_nat (sum_values ks m)) + 2) * N.of_nat (key_work ks) + 1)%N.
 ```
 
 - The bound holds for every implementation of the signature.
@@ -412,86 +407,95 @@ The bound holds along one sequence, where each operation works on the queue that
 [`examples/Loops.v`](../examples/Loops.v) uses `Argent.Loop` for loops that don't recurse on a smaller piece of their input.
 
 - `loop` recurses on a proof that the state decreases (an accessibility proof).
-- `loop_fuel` takes a `nat` bound on the number of iterations (fuel).
+- `loopN` takes an `N` bound on the number of iterations (fuel). Code uses `loop` and `loopN`.
+- `loop_fuel` takes a `nat` bound. It is the reference for specifications and proofs, and `loopN_fuel_eq` equates `loopN step (N.of_nat n) s` with `loop_fuel step n s`.
 - Each iteration calls a step function, which continues with a smaller state or stops with a result.
 
 ```coq
-Definition count_step (n : nat) : {m : nat | m < n} + nat :=
-  match n as k return {m : nat | m < k} + nat with
-  | 0 => inr 0
-  | S m => inl (exist _ m (PeanoNat.Nat.lt_succ_diag_r m))
+Definition count_step (n : N) : {m : N | m < n} + N :=
+  match n as k return {m : N | m < k} + N with
+  | N0 => inr 0
+  | N.pos p => inl (exist _ (N.pred (N.pos p)) (pred_lt p))
   end.
 ```
 
 ```coq
-Definition countdown (n : nat) : nat := loop lt count_step n (Acc_intro_generator 32 lt_wf n).
+Definition countdown (n : N) : N := loop N.lt count_step n (Acc_intro_generator 32 N.lt_wf_0 n).
 ```
 
-- `Acc_intro_generator 32 lt_wf` puts `2 ^ 32` constructors in front of the proof `lt_wf`, built lazily. `loop` recurses on them under `vm_compute` without reducing the proof itself. This matters when a proof doesn't compute, as in step 10.
+- `Acc_intro_generator 32 N.lt_wf_0` puts `2 ^ 32` constructors in front of the proof `N.lt_wf_0`, built lazily. `loop` recurses on them under `vm_compute` without reducing the proof itself. This matters when a proof doesn't compute, as in step 10.
 - Extraction erases the proof. The extracted `loop` is a plain recursive function with no fuel, and `countdown` calls it.
 
-The bound of a loop comes from a potential `Phi` on states (`T_loop_le`, or `T_loop_fuel_le` for fuel):
+The bound of a loop comes from a potential `Phi` on states (`T_loop_le`, or `T_loopN_le` for binary fuel):
 
 - Each step that continues must make `Phi` drop by more than the step costs.
 - The step that stops must cost at most `Tstop`.
-- Then the loop from `s` costs at most `Phi s + Tstop + 1`, for every proof and every amount of fuel.
-- For the countdown, `Phi k = 2 * k` pays for each step and for its call.
+- Then the loop from `s` costs at most `Phi s + Tstop + 1`, for every proof. For `loopN` the bound is `c_loopN * (Phi s + Tstop + size fuel + 1)`, where `c_loopN` pays for counting the fuel down and `size fuel` is its bit length.
+- A step that decrements a number costs its bit length, so the countdown from `n` has the potential `Phi k = (size n + 4) * k`, with `size n = N.of_nat (N.size_nat n)`. It drops by `size n + 4`, which pays for the step, at most `size n + 3`, and for its call.
 
 ```coq
-Theorem T_countdown_le (n : nat) : (T_countdown n <= 2 * N.of_nat n + 3)%N.
+Theorem T_countdown_le (n : N) :
+  T_countdown n <= (N.of_nat (N.size_nat n) + 4) * n + 3.
 Proof.
   rewrite T_countdown_unfold.
-  (* [T_loop_le] bounds the loop by [Phi n + Tstop + 1], with [Phi k = 2 * k] and [Tstop = 1]. *)
-  enough (Hloop : (T_loop lt count_step T_count_step n (Acc_intro_generator 32 lt_wf n)
-                   <= 2 * N.of_nat n + 1 + 1)%N) by lia.
-  apply (T_loop_le lt count_step T_count_step (fun _ => True) (fun k => 2 * N.of_nat k)%N 1%N).
-  - (* A step from [S k] continues with [k]: it costs 1, and the potential drops by 2. *)
-    intros [| k] s1 Hlt _ Hstep; cbn in Hstep; [discriminate |].
-    injection Hstep as <-. split; [exact I |]. time_simpl. lia.
+  (* [T_loop_le] bounds the loop by [Phi n + Tstop + 1], with [Phi k = (size n + 4) * k] and
+     [Tstop = 1]. *)
+  enough (Hloop : T_loop N.lt count_step T_count_step n (Acc_intro_generator 32 N.lt_wf_0 n)
+                  <= (N.of_nat (N.size_nat n) + 4) * n + 1 + 1) by lia.
+  apply (T_loop_le N.lt count_step T_count_step (fun k => k <= n)
+    (fun k => (N.of_nat (N.size_nat n) + 4) * k) 1).
+  - (* A step from a positive [k] continues with [k - 1]: it costs at most [size n + 3], and
+       the potential drops by [size n + 4]. *)
+    intros k s1 Hlt Hk Hstep. destruct k as [| p]; cbn in Hstep; [discriminate |].
+    injection Hstep as <-. split; [lia |].
+    pose proof (T_count_step_le n (N.pos p) Hk). nia.
   - (* The step at 0 stops, and costs 1. *)
-    intros s r _ _. time_simpl. lia.
-  - (* The invariant is [True]. *)
-    exact I.
+    intros k r _ Hstep. destruct k as [| p]; [| cbn in Hstep; discriminate].
+    time_unfold @T_count_step. lia.
+  - (* The invariant holds at the start. *)
+    lia.
 Qed.
 ```
 
 - `T_countdown_unfold`: `T_countdown` is one step for the call, plus the time function of `loop`.
-- `time_simpl` replaces a time function whose value is a number, here `T_count_step`, by that number.
-- The tactic `loop_bound` applies `T_loop_le` or `T_loop_fuel_le`. `T_count_le`, in the same file, uses it.
+- `T_count_step_le` bounds one step by `size n + 3` for every `k <= n`.
+- The same file counts a list with `loopN`. `T_count_le` applies `T_loopN_le` with the invariant that the count and the rest of the list add up to the length.
 
 ## 10. Well-founded recursion
 
 [`examples/Halving.v`](../examples/Halving.v) has a binary logarithm that recurses on half of its argument. Half of a number isn't a structural subterm, so the definition uses `Fix` over `N.lt`. Each recursive call needs a proof that its argument is smaller:
 
 ```coq
-Definition log2_step (x : N) (rec : forall y : N, (y < x)%N -> nat) : nat :=
-  match x as x' return x = x' -> nat with
+Definition log2_step (x : N) (rec : forall y : N, (y < x)%N -> N) : N :=
+  match x as x' return x = x' -> N with
   | N0 => fun _ => 0
   | N.pos q => fun E =>
     match q with
     | xH => 0
-    | _ => S (rec (N.div2 x) (div2_lt x q E))
+    | _ => N.succ (rec (N.div2 x) (div2_lt x q E))
     end
   end eq_refl.
 ```
 
 ```coq
-Definition log2 (x : N) : nat :=
-  Fix (Acc_intro_generator 64 N.lt_wf_0) (fun _ => nat) log2_step x.
+Definition log2 (x : N) : N :=
+  Fix (Acc_intro_generator 64 N.lt_wf_0) (fun _ => N) log2_step x.
 ```
 
-- The clause `return x = x' -> nat`, with `eq_refl` after the match, gives each branch an equation for its case, here `E : x = N.pos q`. The proof of decrease needs it. This pattern is called a convoy match.
+- The clause `return x = x' -> N`, with `eq_refl` after the match, gives each branch an equation for its case, here `E : x = N.pos q`. The proof of decrease needs it. This pattern is called a convoy match.
 - `TimeFun log2_step` gives `rec` a companion `T_rec`. A call `rec y h` costs `T_rec y h`; the proof `h` costs nothing.
 - `Wf.T_Fix_le` in `Argent.Std` bounds the recursion with a potential, like the loop lemmas.
 - Its premise: each step, plus 1 for its own call, costs at most `Phi x` (`T_F x rec T_rec + 1 <= Phi x`), assuming that each recursive call on `y` costs at most `Phi y + 1`.
 - Its conclusion: `T_Fix … x <= Phi x + 1`.
-- For `log2`, `Phi x = 4 * size x + 2`.
+- The step adds one to the result of its recursive call, and that addition costs the bit length of the result. So the cost of the step depends on a result, and `Wf.T_Fix_post_le` also takes a predicate on results. Here the predicate says that the result is at most `size x`, which the step keeps.
+- For `log2`, `Phi x = (size x + 4) * size x + 2`, with `size x = N.of_nat (N.size_nat x)`.
 
 ```coq
-Theorem T_log2_le (x : N) : T_log2 x <= 4 * N.of_nat (N.size_nat x) + 4.
+Theorem T_log2_le (x : N) :
+  T_log2 x <= (N.of_nat (N.size_nat x) + 4) * N.of_nat (N.size_nat x) + 4.
 ```
 
-`Program Fixpoint` and `Function` build their recursion differently, and `TimeFun` rejects them with `E_WF`. Write such functions with `Fix`, `loop` or `loop_fuel`.
+`Program Fixpoint` and `Function` build their recursion differently, and `TimeFun` rejects them with `E_WF`. Write such functions with `Fix`, `loop` or `loopN`.
 
 ## 11. Before trusting a bound
 

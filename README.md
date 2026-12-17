@@ -94,9 +94,9 @@ In reading order:
 | [`examples/Trie.v`](examples/Trie.v) | Bounds in the bit length of a number; a lower bound; Θ in the worst case |
 | [`examples/Queue.v`](examples/Queue.v) | An amortised bound, proved with a potential |
 | [`examples/KeyedMap.v`](examples/KeyedMap.v) | Signatures with time bounds; a client functor that relies on those bounds alone |
-| [`examples/Loops.v`](examples/Loops.v) | Loops over an accessibility proof and over fuel |
+| [`examples/Loops.v`](examples/Loops.v) | Loops over an accessibility proof and over binary fuel |
 | [`examples/Halving.v`](examples/Halving.v) | Well-founded recursion with `Fix` |
-| [`examples/UnionFind.v`](examples/UnionFind.v) | Union by rank with path compression over a map signature, with fuel loops and bounds in 𝑂(log n) from the rank invariant |
+| [`examples/UnionFind.v`](examples/UnionFind.v) | Union by rank with path compression over a map signature, with binary-fuel loops and bounds in 𝑂(log n) from the rank invariant |
 
 ## Library
 
@@ -109,7 +109,8 @@ Logical name `Argent`.
 | `Std` | Time functions and bounds for the standard library: lists, booleans, pairs, `nat`, `positive`, `N`, `Z`, `Fix` and the other well-founded recursors |
 | `Complexity` | 𝑂, Ω, Θ, worst-case and amortised bounds; their lemmas; the notation `T ∈ 𝑂(g) for x` |
 | `Amortised` | The potential method for sequences of operations |
-| `Loop` | The loops `loop` and `loop_fuel`, with bounds from a potential |
+| `Loop` | The loops `loop`, with accessibility proofs, and `loop_fuel`, the unary-fuel reference for proofs, with bounds from a potential |
+| `LoopN` | The loop `loopN`, with binary fuel, its bounds, and `loopN_fuel_eq`, which equates it with `loop_fuel` |
 
 ## Building
 
