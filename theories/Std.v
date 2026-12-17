@@ -932,6 +932,15 @@ Proof.
   pose proof (Pos.size_nat_le_to_nat p). rewrite <- positive_nat_N. lia.
 Qed.
 
+(** A larger number has at least as many bits. *)
+Lemma size_nat_mono (n m : N) : n <= m -> (N.size_nat n <= N.size_nat m)%nat.
+Proof.
+  intros Hle. destruct n as [| p]; cbn [N.size_nat]; [lia |].
+  destruct m as [| q]; [lia |]. cbn [N.size_nat].
+  destruct (Pos.eq_dec p q) as [-> | Hne]; [lia |].
+  apply Pos.size_nat_monotone. lia.
+Qed.
+
 TimeFun N.mul N.size N.of_nat N.max.
 
 Lemma T_max_le (n m : N) : T_max n m <= N.of_nat (N.size_nat n) + 3.
@@ -1364,6 +1373,42 @@ Lemma T_Fix_le (Rwf : well_founded R) (F : forall x, (forall y, R y x -> P y) ->
   forall x, T_Fix Rwf P F T_F x <= Phi x + 1.
 Proof.
   intros HF x. time_unfold @T_Fix. pose proof (T_Fix_F_le F T_F Phi HF x (Rwf x)). lia.
+Qed.
+
+(** The potential lemma of [Fix_F] for a step whose cost depends on the results of its calls.  A
+    predicate [Post] on results holds for the result of the step when it holds for the results of
+    its recursive calls, and the step pays for itself from [Phi] under that assumption. *)
+Lemma T_Fix_F_post_le (Post : forall x, P x -> Prop)
+    (F : forall x, (forall y, R y x -> P y) -> P x)
+    (T_F : forall x, (forall y, R y x -> P y) -> (forall y, R y x -> N) -> N)
+    (Phi : A -> N) :
+  (forall x rec T_rec,
+     (forall y h, Post y (rec y h)) -> (forall y h, T_rec y h <= Phi y + 1) ->
+     Post x (F x rec) /\ T_F x rec T_rec + 1 <= Phi x) ->
+  forall x (a : Acc R x), Post x (Fix_F P F a) /\ T_Fix_F P F T_F a <= Phi x.
+Proof.
+  intros HF. fix IH 2. intros x [Hacc]. time_unfold @T_Fix_F. cbn [Fix_F Acc_inv].
+  assert (Hrec : forall y h, 1 + T_Fix_F P F T_F (Hacc y h) <= Phi y + 1).
+  { intros y h. pose proof (proj2 (IH y (Hacc y h))). lia. }
+  destruct (HF x (fun y h => Fix_F P F (Hacc y h))
+    (fun y h => 1 + T_Fix_F P F T_F (Hacc y h))
+    (fun y h => proj1 (IH y (Hacc y h))) Hrec) as [Hpost Hstep].
+  split; [exact Hpost |]. rewrite N.add_comm. exact Hstep.
+Qed.
+
+(** The potential lemma of [Fix] for a step whose cost depends on the results of its calls. *)
+Lemma T_Fix_post_le (Rwf : well_founded R) (Post : forall x, P x -> Prop)
+    (F : forall x, (forall y, R y x -> P y) -> P x)
+    (T_F : forall x, (forall y, R y x -> P y) -> (forall y, R y x -> N) -> N)
+    (Phi : A -> N) :
+  (forall x rec T_rec,
+     (forall y h, Post y (rec y h)) -> (forall y h, T_rec y h <= Phi y + 1) ->
+     Post x (F x rec) /\ T_F x rec T_rec + 1 <= Phi x) ->
+  forall x, Post x (Fix Rwf P F x) /\ T_Fix Rwf P F T_F x <= Phi x + 1.
+Proof.
+  intros HF x. time_unfold @T_Fix. unfold Fix.
+  destruct (T_Fix_F_post_le Post F T_F Phi HF x (Rwf x)) as [Hpost Hcost].
+  split; [exact Hpost | lia].
 Qed.
 
 (** The potential lemma of [Acc_rect], whose step also receives the accessibility proofs of
