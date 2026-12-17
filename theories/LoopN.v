@@ -243,7 +243,8 @@ Proof.
   - reflexivity.
   - cbn [loop loop_fuel N.of_nat loopN_step]. destruct (step s) as [s1 | r].
     + apply IH. cbn [fst].
-      change (N.pos (Pos.of_succ_nat n)) with (N.of_nat (Nat.succ n)). rewrite Nat2N.inj_succ, N.pred_succ. reflexivity.
+      change (N.pos (Pos.of_succ_nat n)) with (N.of_nat (Nat.succ n)).
+      rewrite Nat2N.inj_succ, N.pred_succ. reflexivity.
     + reflexivity.
 Qed.
 
