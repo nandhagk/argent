@@ -24,4 +24,4 @@ Recursive Extraction Halving.log2.
     or a declared cost. *)
 TimeAudit Lists.append Lists.slow_rev Lists.rev_onto Lists.map Lists.add_to_all
   Trie.get Trie.set Trie.remove Queue.step Loops.countdown Loops.count
-  KeyedMap.NatSum.sum_values Halving.log2 Halving.halves.
+  KeyedMap.NSum.sum_values Halving.log2 Halving.halves.

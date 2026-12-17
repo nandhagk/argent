@@ -29,10 +29,10 @@ Print Assumptions Trie.remove_complexity.
 Print Assumptions Trie.get_worst_complexity.
 Print Assumptions Queue.step_amortised.
 Print Assumptions Queue.queue_total.
-Print Assumptions KeyedMap.NatMap.T_get_le.
-Print Assumptions KeyedMap.NatMap.T_set_le.
-Print Assumptions KeyedMap.NatKey.T_encode_le.
-Print Assumptions KeyedMap.NatSum.T_sum_values_le.
+Print Assumptions KeyedMap.NMap.T_get_le.
+Print Assumptions KeyedMap.NMap.T_set_le.
+Print Assumptions KeyedMap.NKey.T_encode_le.
+Print Assumptions KeyedMap.NSum.T_sum_values_le.
 Print Assumptions Loops.T_countdown_le.
 Print Assumptions Loops.T_count_le.
 Print Assumptions Loops.countdown_runs.

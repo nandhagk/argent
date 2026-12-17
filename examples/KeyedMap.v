@@ -10,8 +10,9 @@
     - [TrieMap] implements [MAP] on the trie of Trie.v, for any [KEY].  [SumValues] is a
       client functor over [MAP].
 
-    For example, [NatSum.sum_values [0; 2; 5] m] adds the values that [m] holds at the keys
-    0, 2 and 5.  Its time is linear in the lengths of the encoded keys and in the values added.
+    For example, [NSum.sum_values [0; 2; 5] m] adds the values that [m] holds at the keys
+    0, 2 and 5.  Its time is linear in the lengths of the encoded keys, with a factor in the bit
+    length of the sum, because each addition costs its bit length.
 
     Builds on: Time Tactics Std Trie *)
 
@@ -109,49 +110,55 @@ Module TrieMap (K0 : KEY) <: MAP with Module K := K0.
   Qed.
 End TrieMap.
 
-(** * Natural-number keys *)
+(** * Binary-number keys *)
 
-Module NatKey <: KEY.
-  Definition t : Type := nat.
+(** [N.succ n] is the positive number [N.succ_pos n]. *)
+Lemma succ_as_pos (n : N) : N.succ n = N.pos (N.succ_pos n).
+Proof.
+  destruct n; reflexivity.
+Qed.
 
-  (** The key [n] is encoded as [2 ^ n].  Its bit length, [n + 1], is the size of [n] in
-      unary, so the encoding takes one step per bit. *)
-  Fixpoint encode (n : t) : positive :=
-    match n with
-    | 0 => xH
-    | S m => xO (encode m)
-    end.
+Module NKey <: KEY.
+  Definition t : Type := N.
+
+  (** The key [n] is encoded as [n + 1].  Its bit length is the bit length of [n + 1], so the
+      encoding takes one step per bit. *)
+  Definition encode (n : t) : positive := N.succ_pos n.
 
   TimeFun encode.
 
   Lemma encode_inj a b : encode a = encode b -> a = b.
   Proof.
-    revert b. induction a as [| a IH]; intros [| b] Heq; cbn in Heq; try discriminate.
-    - reflexivity.
-    - f_equal. apply IH. congruence.
+    unfold encode. intros Heq. apply N.succ_inj. rewrite !succ_as_pos, Heq. reflexivity.
   Qed.
 
-  Definition c_encode : N := 1%N.
+  (** The call costs 1, and [N.succ_pos] costs its bit length plus 1.  The bit length of [n] is
+      at most that of [n + 1], so the total is at most [size + 2], within twice [size + 1]. *)
+  Definition c_encode : N := 2%N.
 
   Lemma T_encode_le k : (T_encode k <= c_encode * (N.of_nat (Pos.size_nat (encode k)) + 1))%N.
   Proof.
-    unfold c_encode. induction k as [| k IH]; time_step.
+    unfold c_encode. pose proof (N.T_succ_pos_le k) as Hsucc.
+    assert (Hsize : (N.size_nat k <= Pos.size_nat (encode k))%nat).
+    { pose proof (N.size_nat_mono k (N.succ k) (N.le_succ_diag_r k)) as Hmono.
+      rewrite succ_as_pos in Hmono. exact Hmono. }
+    time_unfold @T_encode. lia.
   Qed.
-End NatKey.
+End NKey.
 
-Module NatMap := TrieMap NatKey.
+Module NMap := TrieMap NKey.
 
 (** * A client of the signature *)
 
 Module SumValues (M : MAP).
 
   (** The sum of the values held at the keys [ks]. *)
-  Fixpoint sum_values (ks : list M.K.t) (m : M.t nat) : nat :=
+  Fixpoint sum_values (ks : list M.K.t) (m : M.t N) : N :=
     match ks with
-    | [] => 0
+    | [] => 0%N
     | k :: r =>
       match M.get k m with
-      | Some v => v + sum_values r m
+      | Some v => N.add v (sum_values r m)
       | None => sum_values r m
       end
     end.
@@ -167,21 +174,39 @@ Module SumValues (M : MAP).
     | k :: r => Pos.size_nat (M.K.encode k) + 1 + key_work r
     end.
 
-  (** The time of [sum_values] is linear in the lengths of the encoded keys and in the values
-      added, because addition on [nat] is unary.  The proof uses only the contract
-      [M.T_get_le], so it holds for every implementation of [MAP]. *)
-  Theorem T_sum_values_le (ks : list M.K.t) (m : M.t nat) :
+  (** For a bound [B] on the sum, each key costs one call, the lookup, and an addition of two
+      numbers that are at most [B], so at most [2 * size B + 1].  The proof uses only the
+      contract [M.T_get_le], so it holds for every implementation of [MAP]. *)
+  Lemma T_sum_values_bound (ks : list M.K.t) (m : M.t N) (B : N) :
+    (sum_values ks m <= B)%N ->
     (T_sum_values ks m <=
-     (M.c_map + 2) * N.of_nat (key_work ks) + N.of_nat (sum_values ks m) + 1)%N.
+     (M.c_map + 2 * N.of_nat (N.size_nat B) + 2) * N.of_nat (key_work ks) + 1)%N.
   Proof.
-    (* Per key: one call, the lookup, and an addition when the key is present. *)
-    induction ks as [| k r IH]; time_step.
+    induction ks as [| k r IH]; intros HB; time_unfold @T_sum_values;
+      cbn [key_work sum_values] in *; [lia |].
+    pose proof (M.T_get_le N k m) as Hget.
+    destruct (M.get k m) as [v |].
+    - pose proof (N.T_add_le v (sum_values r m)) as Hadd.
+      pose proof (N.size_nat_mono v B ltac:(lia)) as Hv.
+      pose proof (N.size_nat_mono (sum_values r m) B ltac:(lia)) as Hr.
+      pose proof (IH ltac:(lia)) as Hrest.
+      rewrite Nat2N.inj_add in *. nia.
+    - pose proof (IH HB) as Hrest. rewrite Nat2N.inj_add in *. nia.
+  Qed.
+
+  (** The time of [sum_values] is linear in the lengths of the encoded keys, with a factor that
+      grows with the bit length of the sum, because each addition costs its bit length. *)
+  Theorem T_sum_values_le (ks : list M.K.t) (m : M.t N) :
+    (T_sum_values ks m <=
+     (M.c_map + 2 * N.of_nat (N.size_nat (sum_values ks m)) + 2) * N.of_nat (key_work ks) + 1)%N.
+  Proof.
+    apply T_sum_values_bound. lia.
   Qed.
 
 End SumValues.
 
-Module NatSum := SumValues NatMap.
+Module NSum := SumValues NMap.
 
-Example nat_sum_runs :
-  NatSum.sum_values [0; 2; 5] (NatMap.set 2 10 (NatMap.set 0 1 NatMap.empty)) = 11 :=
+Example n_sum_runs :
+  NSum.sum_values [0%N; 2%N; 5%N] (NMap.set 2%N 10%N (NMap.set 0%N 1%N NMap.empty)) = 11%N :=
   eq_refl.
