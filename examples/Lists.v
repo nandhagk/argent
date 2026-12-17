@@ -205,28 +205,34 @@ Qed.
 (** [add_to_all n l] adds [n] to every element of [l].  [TimeFun] gives the closure
     [fun m => n + m] a companion that it derives from the closure's body:
 
-      T_add_to_all n l = 1 + T_map (fun m => n + m) (fun m => 1 + Nat.T_add n m) l
+      T_add_to_all n l = 1 + T_map (fun m => n + m) (fun m => 1 + N.T_add n m) l
 
-    A call of the closure costs 1, plus [Nat.T_add n m] for the addition. *)
-Definition add_to_all (n : nat) (l : list nat) : list nat := map (fun m => (n + m)%nat) l.
+    A call of the closure costs 1, plus [N.T_add n m] for the addition. *)
+Definition add_to_all (n : N) (l : list N) : list N := map (fun m => n + m) l.
 
 TimeFun add_to_all.
 
-Lemma T_add_to_all_eq (n : nat) (l : list nat) :
-  T_add_to_all n l = 1 + T_map (fun m => (n + m)%nat) (fun m => 1 + Nat.T_add n m) l.
+Lemma T_add_to_all_eq (n : N) (l : list N) :
+  T_add_to_all n l = 1 + T_map (fun m => n + m) (fun m => 1 + N.T_add n m) l.
 Proof.
   reflexivity.
 Qed.
 
-(** Addition on [nat] recurses on its first argument, so a call of the closure takes at most
-    [n + 2] steps, and [add_to_all n l] at most [n + 3] per element, plus two. *)
-Theorem T_add_to_all_le (n : nat) (l : list nat) :
-  T_add_to_all n l <= (N.of_nat n + 3) * N.of_nat (length l) + 2.
+(** Binary addition costs the bit lengths of its two arguments, so the cost of the closure
+    depends on the element.  When every element has at most [s] bits, a call of the closure
+    takes at most [size n + s + 2] steps, and [add_to_all n l] at most [size n + s + 3] per
+    element, plus two. *)
+Theorem T_add_to_all_le (n : N) (l : list N) (s : N) :
+  (forall m, List.In m l -> N.of_nat (N.size_nat m) <= s) ->
+  T_add_to_all n l <= (N.of_nat (N.size_nat n) + s + 3) * N.of_nat (length l) + 2.
 Proof.
-  rewrite T_add_to_all_eq.
-  assert (Hcall : forall m, 1 + Nat.T_add n m <= N.of_nat n + 2).
-  { intros m. pose proof (Nat.T_add_le n m). lia. }
-  pose proof (T_map_le (fun m => (n + m)%nat) (fun m => 1 + Nat.T_add n m) (N.of_nat n + 2) l
-    Hcall) as Hmap.
-  lia.
+  intros Hbits. rewrite T_add_to_all_eq.
+  enough (Hmap : T_map (fun m => n + m) (fun m => 1 + N.T_add n m) l <=
+            (N.of_nat (N.size_nat n) + s + 3) * N.of_nat (length l) + 1) by lia.
+  induction l as [| x r IH].
+  - rewrite T_map_nil. cbn [length]. lia.
+  - rewrite T_map_cons. pose proof (N.T_add_le n x) as Hadd.
+    pose proof (Hbits x (or_introl eq_refl)) as Hx.
+    pose proof (IH (fun m Hm => Hbits m (or_intror Hm))) as Hrest.
+    cbn [length]. rewrite Nat2N.inj_succ. nia.
 Qed.
